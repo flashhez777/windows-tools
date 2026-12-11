@@ -93,11 +93,16 @@ function Set-RegValue([string]$Path, [string]$Name, $Value, [string]$Kind = 'Str
 }
 
 function Remove-RegValue([string]$Path, [string]$Name) {
-    Save-RegSnapshot -Path $Path -Name $Name
     $parts = Get-RegParts $Path
     $key = $parts.Hive.OpenSubKey($parts.SubPath, $true)
     if ($key) {
-        try { $key.DeleteValue($Name, $false) } finally { $key.Close() }
+        try {
+            # Snapshot only a value that actually exists; this keeps the rollback file compact.
+            if ($key.GetValueNames() -contains $Name) {
+                Save-RegSnapshot -Path $Path -Name $Name
+                $key.DeleteValue($Name, $false)
+            }
+        } finally { $key.Close() }
     }
 }
 
@@ -273,7 +278,22 @@ $darkNode.SetAttribute('enable', 'yes')
 $darkNode.SetAttribute('colorTone', '0')
 $configDoc.Save($configPath)
 
+# Only opt-in developer/text formats are registered. OS-owned formats, shell handlers,
+# Windows configuration/manifest types and language runtimes listed below remain with their native apps.
 $allowed = @(
+    '.txt','.log','.out','.err','.md','.markdown','.rst','.diff','.patch',
+    '.yaml','.yml','.csv','.tsv','.sql',
+    '.css','.scss','.sass','.less','.jsx','.ts','.tsx','.mjs','.cjs','.vue','.svelte',
+    '.php','.phtml','.java','.kt','.kts','.scala','.groovy','.gradle',
+    '.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.hxx','.cs','.fs','.fsx','.vb',
+    '.go','.rs','.swift','.rb','.r','.pl','.pm','.lua','.sh',
+    '.properties','.env','.editorconfig','.gitignore','.gitattributes','.gitconfig','.dockerignore',
+    '.tf','.hcl','.tfvars','.proto','.graphql','.gql','.make','.mk','.cmake',
+    '.tex','.bib','.asm','.s','.m','.mm'
+)
+
+# Previous release's entire allowlist: used to remove old Notepad++ links for newly blocked types.
+$previousAllowed = @(
     '.txt','.log','.out','.err','.md','.markdown','.rst','.diff','.patch','.ini','.inf','.cfg','.conf','.config',
     '.json','.jsonc','.xml','.xsd','.xsl','.xslt','.svg','.yaml','.yml','.toml','.csv','.tsv','.sql',
     '.html','.htm','.css','.scss','.sass','.less','.js','.jsx','.ts','.tsx','.mjs','.cjs','.vue','.svelte',
@@ -282,8 +302,43 @@ $allowed = @(
     '.properties','.env','.editorconfig','.gitignore','.gitattributes','.gitconfig','.dockerignore',
     '.tf','.hcl','.tfvars','.proto','.graphql','.gql','.make','.mk','.cmake','.tex','.bib','.asm','.s','.m','.mm'
 )
-$excluded = @('.bat','.cmd','.btm','.ps1','.psm1','.psd1','.ps1xml','.psc1','.pssc','.psrc','.cdxml','.clixml',
-             '.exe','.dll','.sys','.png','.jpg','.jpeg','.gif','.bmp','.ico','.webp','.tif','.tiff','.reg')
+
+# Windows shell, script-host, executable, installer, driver, registry, system configuration,
+# application package, shortcut, media, archive, Office, browser-document and Python file types.
+$excluded = @(
+    # CMD, DOS and shell launchers
+    '.bat','.cmd','.btm','.com','.pif','.scf',
+    # PowerShell and Windows PowerShell data/configuration formats
+    '.ps1','.psm1','.psd1','.ps1xml','.psc1','.psc2','.pssc','.psrc','.cdxml','.clixml',
+    # Windows Script Host and HTML Application script types
+    '.js','.jse','.vbs','.vbe','.wsf','.wsh','.hta','.msh','.msh1','.msh2','.mshxml','.msh1xml','.msh2xml',
+    # Python sources, bytecode, extensions, stubs, notebooks and package formats
+    '.py','.pyw','.pyi','.pyc','.pyo','.pyd','.pyz','.pyzw','.pyx','.pxd','.pxi','.pyt','.py3','.ipynb','.whl','.egg','.rpy','.rpyc',
+    # Windows binaries, drivers, system modules and control-panel components
+    '.exe','.dll','.sys','.drv','.ocx','.cpl','.scr','.efi','.mui','.mun','.ax','.acm','.ime','.tsp','.vxd','.386',
+    # Windows installers, update packages, application packages and deployment payloads
+    '.msi','.msp','.mst','.msm','.msu','.cab','.appx','.msix','.appxbundle','.msixbundle','.appinstaller','.appxmanifest','.msixvc','.ppkg','.provxml',
+    # Driver catalogs and setup information
+    '.inf','.pnf','.cat','.mum',
+    # Registry, policy, OS manifests and native configuration formats
+    '.reg','.pol','.ini','.cfg','.conf','.config','.manifest','.application','.mof','.mfl','.admx','.adml','.gpd','.xml','.json','.jsonc','.xsd','.xsl','.xslt','.toml',
+    # Windows shortcuts, shell namespace and search files
+    '.lnk','.url','.website','.library-ms','.search-ms','.settingcontent-ms','.automaticdestinations-ms','.customdestinations-ms','.searchconnector-ms','.appref-ms',
+    # Windows web/document defaults and vector image types
+    '.html','.htm','.svg',
+    # Images and icon/cursor formats
+    '.png','.jpg','.jpeg','.jpe','.jfif','.gif','.bmp','.dib','.ico','.webp','.tif','.tiff','.heic','.heif','.avif','.raw','.dng','.psd','.ai','.eps','.emf','.wmf','.tga','.icns','.cur','.ani',
+    # Fonts, themes and screen/display resources
+    '.fon','.fnt','.ttf','.otf','.woff','.woff2','.eot','.theme','.themepack','.deskthemepack',
+    # Disk images, virtual disks, Windows deployment images and diagnostic payloads
+    '.iso','.img','.vhd','.vhdx','.vmdk','.wim','.esd','.swm','.ffu','.diagcab','.diagpkg','.etl','.evtx','.blg','.dmp','.wer','.hdmp','.mdmp','.chk',
+    # Audio/video/media formats normally handled by media applications
+    '.mp3','.wav','.wma','.aac','.flac','.ogg','.oga','.opus','.m4a','.mid','.midi','.aif','.aiff','.ape','.ac3','.dts',
+    '.mp4','.m4v','.mkv','.avi','.mov','.wmv','.mpeg','.mpg','.webm','.asf','.3gp','.3g2','.m2ts','.mts','.vob','.ogv',
+    # Documents and archives that should retain their document/archive handlers
+    '.pdf','.rtf','.doc','.docx','.docm','.dot','.dotx','.xls','.xlsx','.xlsm','.xlsb','.xlt','.ppt','.pptx','.pptm','.pps','.ppsx','.odt','.ods','.odp','.one','.pub','.vsd','.vsdx',
+    '.zip','.7z','.rar','.tar','.gz','.bz2','.xz','.zst','.tgz','.iso'
+)
 
 $progId = 'Notepad++_file'
 $progRoot = 'HKCU:\Software\Classes\' + $progId
@@ -297,6 +352,562 @@ Set-RegValue $capRoot 'ApplicationDescription' 'Notepad++ source code and text e
 $capAssoc = $capRoot + '\FileAssociations'
 $supportedTypes = 'HKCU:\Software\Classes\Applications\notepad++.exe\SupportedTypes'
 $extBase = 'HKCU:\Software\Classes'
+
+
+# Build a case-insensitive blocklist and discover any Notepad++ registrations left by earlier versions.
+$excludedSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($ext in $excluded) { if (-not ($allowed -contains $ext)) { [void]$excludedSet.Add($ext) } }
+foreach ($ext in $previousAllowed) { if (-not ($allowed -contains $ext)) { [void]$excludedSet.Add($ext) } }
+
+# Discover existing capabilities/SupportedTypes entries on both registry hives.
+$registrationPaths = @(
+    'HKCU:\Software\Notepad++\Capabilities\FileAssociations',
+    'HKLM:\Software\Notepad++\Capabilities\FileAssociations',
+    'HKCU:\Software\Classes\Applications\notepad++.exe\SupportedTypes',
+    'HKLM:\Software\Classes\Applications\notepad++.exe\SupportedTypes'
+)
+foreach ($registryPath in $registrationPaths) {
+    $registrationKey = Get-Item -LiteralPath $registryPath -ErrorAction SilentlyContinue
+    if ($registrationKey) {
+        foreach ($valueName in $registrationKey.GetValueNames()) {
+            if ($valueName -match '^\.[A-Za-z0-9._-]+
+# Remove a generic Notepad++ wildcard context-menu verb, then add a whitelist-only menu below.
+$genericPaths = @(
+    'HKCU:\Software\Classes\*\shell\pintohome',
+    'HKLM:\Software\Classes\*\shell\pintohome',
+    'HKCU:\Software\Classes\*\shell\Edit with Notepad++',
+    'HKLM:\Software\Classes\*\shell\Edit with Notepad++',
+    'HKCU:\Software\Classes\*\shell\Open with Notepad++',
+    'HKLM:\Software\Classes\*\shell\Open with Notepad++'
+)
+foreach ($path in $genericPaths) {
+    if (Test-Path -LiteralPath $path) {
+        $p = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
+        $label = [string]$p.MUIVerb
+        $commandValue = Get-RegSnapshot -Path ($path + '\command') -Name ''
+        if ($label -match 'Notepad\+\+' -or ($commandValue.ValueExisted -and [string]$commandValue.Value -match 'notepad\+\.exe')) {
+            $keyLabel = 'WildcardMenu_' + [Math]::Abs($path.GetHashCode())
+            [void](Export-RegKey -Path $path -Label $keyLabel)
+            Remove-Item -LiteralPath $path -Recurse -Force
+        }
+    }
+}
+
+foreach ($ext in $allowed) {
+    Set-RegValue $capAssoc $ext $progId
+    Set-RegValue ($extBase + '\' + $ext + '\OpenWithProgids') $progId ''
+    Set-RegValue $supportedTypes $ext ''
+    $menu = 'HKCU:\Software\Classes\SystemFileAssociations\' + $ext + '\shell\EditWithNotepadPlusPlus'
+    Set-RegValue $menu 'MUIVerb' 'Edit with Notepad++'
+    Set-RegValue $menu 'Icon' $exe
+    Set-RegValue ($menu + '\command') '' ('"' + $exe + '" "%1"')
+}
+
+foreach ($ext in $excluded) {
+    $openWith = $extBase + '\' + $ext + '\OpenWithProgids'
+    Remove-RegValue $openWith $progId
+    Remove-RegValue ('HKLM:\Software\Classes\' + $ext + '\OpenWithProgids') $progId
+    Remove-RegValue $supportedTypes $ext
+    Remove-RegValue 'HKLM:\Software\Classes\Applications\notepad++.exe\SupportedTypes' $ext
+    Remove-RegValue $capAssoc $ext
+    Remove-RegValue 'HKLM:\Software\Notepad++\Capabilities\FileAssociations' $ext
+    $classPath = $extBase + '\' + $ext
+    $classSnapshot = Get-RegSnapshot -Path $classPath -Name ''
+    if ($classSnapshot.ValueExisted -and [string]$classSnapshot.Value -eq $progId) { Remove-RegValue $classPath '' }
+    $machineClassPath = 'HKLM:\Software\Classes\' + $ext
+    $machineClassSnapshot = Get-RegSnapshot -Path $machineClassPath -Name ''
+    if ($machineClassSnapshot.ValueExisted -and [string]$machineClassSnapshot.Value -eq $progId) { Remove-RegValue $machineClassPath '' }
+    $machineMenu = 'HKLM:\Software\Classes\SystemFileAssociations\' + $ext + '\shell\EditWithNotepadPlusPlus'
+    if (Test-Path -LiteralPath $machineMenu) {
+        $machineMenuLabel = [string](Get-ItemProperty -LiteralPath $machineMenu -ErrorAction SilentlyContinue).MUIVerb
+        if ($machineMenuLabel -match 'Notepad\+\+') {
+            $keyLabel = 'ExcludedMachineMenu_' + [Math]::Abs($machineMenu.GetHashCode())
+            [void](Export-RegKey -Path $machineMenu -Label $keyLabel)
+            Remove-Item -LiteralPath $machineMenu -Recurse -Force
+        }
+    }
+    $menu = 'HKCU:\Software\Classes\SystemFileAssociations\' + $ext + '\shell\EditWithNotepadPlusPlus'
+    if (Test-Path -LiteralPath $menu) {
+        $menuLabel = [string](Get-ItemProperty -LiteralPath $menu -ErrorAction SilentlyContinue).MUIVerb
+        if ($menuLabel -match 'Notepad\+\+') {
+            $keyLabel = 'ExcludedMenu_' + [Math]::Abs($menu.GetHashCode())
+            [void](Export-RegKey -Path $menu -Label $keyLabel)
+            Remove-Item -LiteralPath $menu -Recurse -Force
+        }
+    }
+}
+
+$protectedExcluded = @()
+foreach ($ext in $excluded) {
+    $choicePath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\' + $ext + '\UserChoice'
+    if (Test-Path -LiteralPath $choicePath) {
+        $choice = Get-ItemProperty -LiteralPath $choicePath -ErrorAction SilentlyContinue
+        if ([string]$choice.ProgId -eq $progId) { $protectedExcluded += $ext }
+    }
+}
+
+# Make the legacy notepad.exe launch resolve through Notepad++ using the official IFEO arguments.
+$build = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
+if ($build -ge 22000) {
+    $ifeoPaths = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe\0',
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe\1',
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe\2'
+    )
+} else {
+    $ifeoPaths = @('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe')
+}
+$debugger = '"' + $exe + '" -notepadStyleCmdline -z'
+foreach ($path in $ifeoPaths) {
+    $current = Get-RegSnapshot -Path $path -Name 'Debugger'
+    if ($current.ValueExisted -and [string]$current.Value -ne $debugger) {
+        throw "A different IFEO debugger is already configured at $path. It was not overwritten."
+    }
+}
+
+$winNotepadRemoved = $false
+if ($build -ge 22000) {
+    $notepadPackage = Get-AppxPackage -Name Microsoft.WindowsNotepad -ErrorAction SilentlyContinue
+    if ($notepadPackage) {
+        Write-Host 'Removing the packaged Windows Notepad app for the current user so the documented Windows 11 replacement can take effect...' -ForegroundColor Yellow
+        Remove-AppxPackage -Package $notepadPackage.PackageFullName -ErrorAction Stop
+        $winNotepadRemoved = $true
+        $script:State.AppxNotepadRemoved = $true
+        Save-State
+    }
+    if (Get-AppxPackage -Name Microsoft.WindowsNotepad -ErrorAction SilentlyContinue) {
+        Write-Warning 'Windows Notepad is still installed. File associations and context menus are configured, but IFEO replacement was skipped.'
+        $ifeoPaths = @()
+    }
+}
+
+foreach ($path in $ifeoPaths) { Set-RegValue $path 'Debugger' $debugger }
+
+# Newer Windows 11 builds may not ship a classic notepad.exe stub; add only a zero-byte stub when absent.
+$systemStub = Join-Path $env:windir 'System32\notepad.exe'
+if ($build -ge 22000 -and $ifeoPaths.Count -gt 0 -and -not (Test-Path -LiteralPath $systemStub)) {
+    $appPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\notepad.exe'
+    Set-RegValue $appPath '' $exe
+    [System.IO.File]::WriteAllBytes($systemStub, [byte[]]@())
+    $script:State.SystemStubCreated = $true
+    Save-State
+}
+
+# Remove stale NoOpenWith flags that hide the redirected classic Notepad entry.
+foreach ($path in @('HKCU:\Software\Classes\Applications\notepad.exe', 'HKLM:\Software\Classes\Applications\notepad.exe')) {
+    Remove-RegValue $path 'NoOpenWith'
+}
+
+Save-State
+Write-Host ''
+Write-Host 'Notepad++ installation and configuration completed.' -ForegroundColor Green
+Write-Host "Version: $($release.tag_name)"
+Write-Host "Executable: $exe"
+Write-Host 'Dark UI: enabled (Black tone); syntax theme: DarkModeDefault; editor font: Consolas 10 pt.'
+Write-Host 'Default-app registration: allowed text/code formats only. Existing protected Windows UserChoice defaults were not bypassed.'
+Write-Host 'Excluded: CMD/BAT/PowerShell, Windows Script Host, Python (including notebooks/bytecode/packages), Windows binaries/drivers/installers/packages, registry/policy/config/manifest types, shortcuts, OS images, media, Office documents and archives.'
+Write-Host "Allowed formats: $($allowed.Count); blocked/previously-registered formats cleaned: $($excluded.Count)."
+if ($protectedExcluded.Count -gt 0) { Write-Warning ('Windows has protected UserChoice defaults still pointing to Notepad++ for: ' + ($protectedExcluded -join ', ') + '. Change those specific types in Default Apps.') }
+Write-Host 'Context menu: Edit with Notepad++ on whitelisted text/code formats only.'
+if ($ifeoPaths.Count -gt 0) { Write-Host 'Notepad.exe replacement: IFEO debugger configured.' -ForegroundColor Green }
+else { Write-Host 'Notepad.exe replacement: not enabled because the packaged Windows Notepad app is still present.' -ForegroundColor Yellow }
+Write-Host ''
+Write-Host 'Opening Windows Default Apps so you can select Notepad++ for allowed extensions that already have a protected UserChoice.'
+Start-Process 'ms-settings:defaultapps'
+Start-Process -FilePath $exe
+Write-Host 'To undo this setup later, rerun this same BAT file with /restore.' -ForegroundColor Cyan
+exit 0
+#</POWERSHELL>
+
+:BAT_MAIN
+ title Notepad++ - Install, Dark Coding Setup and Notepad Replacement
+set "SELF=%~f0"
+set "PSARGS="
+if /i "%~1"=="/restore" set "PSARGS=-Restore"
+fltmc >nul 2>&1
+if errorlevel 1 (
+    echo Requesting Administrator permission...
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ""%SELF%"" %*') -Verb RunAs"
+    exit /b
+)
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$f='%SELF%'; $l=[IO.File]::ReadAllLines($f); $s=[Array]::IndexOf($l,'#<POWERSHELL>'); $e=[Array]::IndexOf($l,'#</POWERSHELL>'); if($s -lt 0 -or $e -le $s){Write-Error 'Embedded setup code was not found.'; exit 2}; $p=Join-Path $env:TEMP ('NppSetup_'+[guid]::NewGuid().ToString('N')+'.ps1'); [IO.File]::WriteAllLines($p,$l[($s+1)..($e-1)],([System.Text.UTF8Encoding]::new($false))); & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p %PSARGS%; $rc=$LASTEXITCODE; Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; exit $rc"
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" echo Setup ended with error code %RC%.
+pause
+exit /b %RC%
+ -and -not ($allowed -contains $valueName)) {
+                [void]$excludedSet.Add($valueName)
+            }
+        }
+    }
+}
+
+# Discover existing OpenWithProgids values and extension-specific context-menu entries.
+foreach ($classesRoot in @('HKCU:\Software\Classes','HKLM:\Software\Classes')) {
+    if (-not (Test-Path -LiteralPath $classesRoot)) { continue }
+    $extensionKeys = @(Get-ChildItem -LiteralPath $classesRoot -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\.[A-Za-z0-9._-]+
+# Remove a generic Notepad++ wildcard context-menu verb, then add a whitelist-only menu below.
+$genericPaths = @(
+    'HKCU:\Software\Classes\*\shell\pintohome',
+    'HKLM:\Software\Classes\*\shell\pintohome',
+    'HKCU:\Software\Classes\*\shell\Edit with Notepad++',
+    'HKLM:\Software\Classes\*\shell\Edit with Notepad++',
+    'HKCU:\Software\Classes\*\shell\Open with Notepad++',
+    'HKLM:\Software\Classes\*\shell\Open with Notepad++'
+)
+foreach ($path in $genericPaths) {
+    if (Test-Path -LiteralPath $path) {
+        $p = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
+        $label = [string]$p.MUIVerb
+        $commandValue = Get-RegSnapshot -Path ($path + '\command') -Name ''
+        if ($label -match 'Notepad\+\+' -or ($commandValue.ValueExisted -and [string]$commandValue.Value -match 'notepad\+\.exe')) {
+            $keyLabel = 'WildcardMenu_' + [Math]::Abs($path.GetHashCode())
+            [void](Export-RegKey -Path $path -Label $keyLabel)
+            Remove-Item -LiteralPath $path -Recurse -Force
+        }
+    }
+}
+
+foreach ($ext in $allowed) {
+    Set-RegValue $capAssoc $ext $progId
+    Set-RegValue ($extBase + '\' + $ext + '\OpenWithProgids') $progId ''
+    Set-RegValue $supportedTypes $ext ''
+    $menu = 'HKCU:\Software\Classes\SystemFileAssociations\' + $ext + '\shell\EditWithNotepadPlusPlus'
+    Set-RegValue $menu 'MUIVerb' 'Edit with Notepad++'
+    Set-RegValue $menu 'Icon' $exe
+    Set-RegValue ($menu + '\command') '' ('"' + $exe + '" "%1"')
+}
+
+foreach ($ext in $excluded) {
+    $openWith = $extBase + '\' + $ext + '\OpenWithProgids'
+    Remove-RegValue $openWith $progId
+    Remove-RegValue ('HKLM:\Software\Classes\' + $ext + '\OpenWithProgids') $progId
+    Remove-RegValue $supportedTypes $ext
+    Remove-RegValue 'HKLM:\Software\Classes\Applications\notepad++.exe\SupportedTypes' $ext
+    Remove-RegValue $capAssoc $ext
+    Remove-RegValue 'HKLM:\Software\Notepad++\Capabilities\FileAssociations' $ext
+    $classPath = $extBase + '\' + $ext
+    $classSnapshot = Get-RegSnapshot -Path $classPath -Name ''
+    if ($classSnapshot.ValueExisted -and [string]$classSnapshot.Value -eq $progId) { Remove-RegValue $classPath '' }
+    $machineClassPath = 'HKLM:\Software\Classes\' + $ext
+    $machineClassSnapshot = Get-RegSnapshot -Path $machineClassPath -Name ''
+    if ($machineClassSnapshot.ValueExisted -and [string]$machineClassSnapshot.Value -eq $progId) { Remove-RegValue $machineClassPath '' }
+    $machineMenu = 'HKLM:\Software\Classes\SystemFileAssociations\' + $ext + '\shell\EditWithNotepadPlusPlus'
+    if (Test-Path -LiteralPath $machineMenu) {
+        $machineMenuLabel = [string](Get-ItemProperty -LiteralPath $machineMenu -ErrorAction SilentlyContinue).MUIVerb
+        if ($machineMenuLabel -match 'Notepad\+\+') {
+            $keyLabel = 'ExcludedMachineMenu_' + [Math]::Abs($machineMenu.GetHashCode())
+            [void](Export-RegKey -Path $machineMenu -Label $keyLabel)
+            Remove-Item -LiteralPath $machineMenu -Recurse -Force
+        }
+    }
+    $menu = 'HKCU:\Software\Classes\SystemFileAssociations\' + $ext + '\shell\EditWithNotepadPlusPlus'
+    if (Test-Path -LiteralPath $menu) {
+        $menuLabel = [string](Get-ItemProperty -LiteralPath $menu -ErrorAction SilentlyContinue).MUIVerb
+        if ($menuLabel -match 'Notepad\+\+') {
+            $keyLabel = 'ExcludedMenu_' + [Math]::Abs($menu.GetHashCode())
+            [void](Export-RegKey -Path $menu -Label $keyLabel)
+            Remove-Item -LiteralPath $menu -Recurse -Force
+        }
+    }
+}
+
+$protectedExcluded = @()
+foreach ($ext in $excluded) {
+    $choicePath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\' + $ext + '\UserChoice'
+    if (Test-Path -LiteralPath $choicePath) {
+        $choice = Get-ItemProperty -LiteralPath $choicePath -ErrorAction SilentlyContinue
+        if ([string]$choice.ProgId -eq $progId) { $protectedExcluded += $ext }
+    }
+}
+
+# Make the legacy notepad.exe launch resolve through Notepad++ using the official IFEO arguments.
+$build = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
+if ($build -ge 22000) {
+    $ifeoPaths = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe\0',
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe\1',
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe\2'
+    )
+} else {
+    $ifeoPaths = @('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe')
+}
+$debugger = '"' + $exe + '" -notepadStyleCmdline -z'
+foreach ($path in $ifeoPaths) {
+    $current = Get-RegSnapshot -Path $path -Name 'Debugger'
+    if ($current.ValueExisted -and [string]$current.Value -ne $debugger) {
+        throw "A different IFEO debugger is already configured at $path. It was not overwritten."
+    }
+}
+
+$winNotepadRemoved = $false
+if ($build -ge 22000) {
+    $notepadPackage = Get-AppxPackage -Name Microsoft.WindowsNotepad -ErrorAction SilentlyContinue
+    if ($notepadPackage) {
+        Write-Host 'Removing the packaged Windows Notepad app for the current user so the documented Windows 11 replacement can take effect...' -ForegroundColor Yellow
+        Remove-AppxPackage -Package $notepadPackage.PackageFullName -ErrorAction Stop
+        $winNotepadRemoved = $true
+        $script:State.AppxNotepadRemoved = $true
+        Save-State
+    }
+    if (Get-AppxPackage -Name Microsoft.WindowsNotepad -ErrorAction SilentlyContinue) {
+        Write-Warning 'Windows Notepad is still installed. File associations and context menus are configured, but IFEO replacement was skipped.'
+        $ifeoPaths = @()
+    }
+}
+
+foreach ($path in $ifeoPaths) { Set-RegValue $path 'Debugger' $debugger }
+
+# Newer Windows 11 builds may not ship a classic notepad.exe stub; add only a zero-byte stub when absent.
+$systemStub = Join-Path $env:windir 'System32\notepad.exe'
+if ($build -ge 22000 -and $ifeoPaths.Count -gt 0 -and -not (Test-Path -LiteralPath $systemStub)) {
+    $appPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\notepad.exe'
+    Set-RegValue $appPath '' $exe
+    [System.IO.File]::WriteAllBytes($systemStub, [byte[]]@())
+    $script:State.SystemStubCreated = $true
+    Save-State
+}
+
+# Remove stale NoOpenWith flags that hide the redirected classic Notepad entry.
+foreach ($path in @('HKCU:\Software\Classes\Applications\notepad.exe', 'HKLM:\Software\Classes\Applications\notepad.exe')) {
+    Remove-RegValue $path 'NoOpenWith'
+}
+
+Save-State
+Write-Host ''
+Write-Host 'Notepad++ installation and configuration completed.' -ForegroundColor Green
+Write-Host "Version: $($release.tag_name)"
+Write-Host "Executable: $exe"
+Write-Host 'Dark UI: enabled (Black tone); syntax theme: DarkModeDefault; editor font: Consolas 10 pt.'
+Write-Host 'Default-app registration: allowed text/code formats only. Existing protected Windows UserChoice defaults were not bypassed.'
+Write-Host 'Excluded: BAT/CMD/BTM and PowerShell script/module/config formats, EXE/DLL/SYS, common image formats and REG registry scripts.'
+if ($protectedExcluded.Count -gt 0) { Write-Warning ('Windows has protected UserChoice defaults still pointing to Notepad++ for: ' + ($protectedExcluded -join ', ') + '. Change those specific types in Default Apps.') }
+Write-Host 'Context menu: Edit with Notepad++ on whitelisted text/code formats only.'
+if ($ifeoPaths.Count -gt 0) { Write-Host 'Notepad.exe replacement: IFEO debugger configured.' -ForegroundColor Green }
+else { Write-Host 'Notepad.exe replacement: not enabled because the packaged Windows Notepad app is still present.' -ForegroundColor Yellow }
+Write-Host ''
+Write-Host 'Opening Windows Default Apps so you can select Notepad++ for allowed extensions that already have a protected UserChoice.'
+Start-Process 'ms-settings:defaultapps'
+Start-Process -FilePath $exe
+Write-Host 'To undo this setup later, rerun this same BAT file with /restore.' -ForegroundColor Cyan
+exit 0
+#</POWERSHELL>
+
+:BAT_MAIN
+ title Notepad++ - Install, Dark Coding Setup and Notepad Replacement
+set "SELF=%~f0"
+set "PSARGS="
+if /i "%~1"=="/restore" set "PSARGS=-Restore"
+fltmc >nul 2>&1
+if errorlevel 1 (
+    echo Requesting Administrator permission...
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ""%SELF%"" %*') -Verb RunAs"
+    exit /b
+)
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$f='%SELF%'; $l=[IO.File]::ReadAllLines($f); $s=[Array]::IndexOf($l,'#<POWERSHELL>'); $e=[Array]::IndexOf($l,'#</POWERSHELL>'); if($s -lt 0 -or $e -le $s){Write-Error 'Embedded setup code was not found.'; exit 2}; $p=Join-Path $env:TEMP ('NppSetup_'+[guid]::NewGuid().ToString('N')+'.ps1'); [IO.File]::WriteAllLines($p,$l[($s+1)..($e-1)],([System.Text.UTF8Encoding]::new($false))); & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p %PSARGS%; $rc=$LASTEXITCODE; Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; exit $rc"
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" echo Setup ended with error code %RC%.
+pause
+exit /b %RC%
+ })
+    foreach ($extensionKey in $extensionKeys) {
+        $ext = [string]$extensionKey.PSChildName
+        if ($allowed -contains $ext) { continue }
+        $openWithPath = $classesRoot + '\' + $ext + '\OpenWithProgids'
+        $openWithKey = Get-Item -LiteralPath $openWithPath -ErrorAction SilentlyContinue
+        if ($openWithKey -and ($openWithKey.GetValueNames() -contains $progId)) {
+            [void]$excludedSet.Add($ext)
+        }
+    }
+
+    $sfaRoot = $classesRoot + '\SystemFileAssociations'
+    if (Test-Path -LiteralPath $sfaRoot) {
+        $sfaExtensionKeys = @(Get-ChildItem -LiteralPath $sfaRoot -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\.[A-Za-z0-9._-]+
+# Remove a generic Notepad++ wildcard context-menu verb, then add a whitelist-only menu below.
+$genericPaths = @(
+    'HKCU:\Software\Classes\*\shell\pintohome',
+    'HKLM:\Software\Classes\*\shell\pintohome',
+    'HKCU:\Software\Classes\*\shell\Edit with Notepad++',
+    'HKLM:\Software\Classes\*\shell\Edit with Notepad++',
+    'HKCU:\Software\Classes\*\shell\Open with Notepad++',
+    'HKLM:\Software\Classes\*\shell\Open with Notepad++'
+)
+foreach ($path in $genericPaths) {
+    if (Test-Path -LiteralPath $path) {
+        $p = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
+        $label = [string]$p.MUIVerb
+        $commandValue = Get-RegSnapshot -Path ($path + '\command') -Name ''
+        if ($label -match 'Notepad\+\+' -or ($commandValue.ValueExisted -and [string]$commandValue.Value -match 'notepad\+\.exe')) {
+            $keyLabel = 'WildcardMenu_' + [Math]::Abs($path.GetHashCode())
+            [void](Export-RegKey -Path $path -Label $keyLabel)
+            Remove-Item -LiteralPath $path -Recurse -Force
+        }
+    }
+}
+
+foreach ($ext in $allowed) {
+    Set-RegValue $capAssoc $ext $progId
+    Set-RegValue ($extBase + '\' + $ext + '\OpenWithProgids') $progId ''
+    Set-RegValue $supportedTypes $ext ''
+    $menu = 'HKCU:\Software\Classes\SystemFileAssociations\' + $ext + '\shell\EditWithNotepadPlusPlus'
+    Set-RegValue $menu 'MUIVerb' 'Edit with Notepad++'
+    Set-RegValue $menu 'Icon' $exe
+    Set-RegValue ($menu + '\command') '' ('"' + $exe + '" "%1"')
+}
+
+foreach ($ext in $excluded) {
+    $openWith = $extBase + '\' + $ext + '\OpenWithProgids'
+    Remove-RegValue $openWith $progId
+    Remove-RegValue ('HKLM:\Software\Classes\' + $ext + '\OpenWithProgids') $progId
+    Remove-RegValue $supportedTypes $ext
+    Remove-RegValue 'HKLM:\Software\Classes\Applications\notepad++.exe\SupportedTypes' $ext
+    Remove-RegValue $capAssoc $ext
+    Remove-RegValue 'HKLM:\Software\Notepad++\Capabilities\FileAssociations' $ext
+    $classPath = $extBase + '\' + $ext
+    $classSnapshot = Get-RegSnapshot -Path $classPath -Name ''
+    if ($classSnapshot.ValueExisted -and [string]$classSnapshot.Value -eq $progId) { Remove-RegValue $classPath '' }
+    $machineClassPath = 'HKLM:\Software\Classes\' + $ext
+    $machineClassSnapshot = Get-RegSnapshot -Path $machineClassPath -Name ''
+    if ($machineClassSnapshot.ValueExisted -and [string]$machineClassSnapshot.Value -eq $progId) { Remove-RegValue $machineClassPath '' }
+    $machineMenu = 'HKLM:\Software\Classes\SystemFileAssociations\' + $ext + '\shell\EditWithNotepadPlusPlus'
+    if (Test-Path -LiteralPath $machineMenu) {
+        $machineMenuLabel = [string](Get-ItemProperty -LiteralPath $machineMenu -ErrorAction SilentlyContinue).MUIVerb
+        if ($machineMenuLabel -match 'Notepad\+\+') {
+            $keyLabel = 'ExcludedMachineMenu_' + [Math]::Abs($machineMenu.GetHashCode())
+            [void](Export-RegKey -Path $machineMenu -Label $keyLabel)
+            Remove-Item -LiteralPath $machineMenu -Recurse -Force
+        }
+    }
+    $menu = 'HKCU:\Software\Classes\SystemFileAssociations\' + $ext + '\shell\EditWithNotepadPlusPlus'
+    if (Test-Path -LiteralPath $menu) {
+        $menuLabel = [string](Get-ItemProperty -LiteralPath $menu -ErrorAction SilentlyContinue).MUIVerb
+        if ($menuLabel -match 'Notepad\+\+') {
+            $keyLabel = 'ExcludedMenu_' + [Math]::Abs($menu.GetHashCode())
+            [void](Export-RegKey -Path $menu -Label $keyLabel)
+            Remove-Item -LiteralPath $menu -Recurse -Force
+        }
+    }
+}
+
+$protectedExcluded = @()
+foreach ($ext in $excluded) {
+    $choicePath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\' + $ext + '\UserChoice'
+    if (Test-Path -LiteralPath $choicePath) {
+        $choice = Get-ItemProperty -LiteralPath $choicePath -ErrorAction SilentlyContinue
+        if ([string]$choice.ProgId -eq $progId) { $protectedExcluded += $ext }
+    }
+}
+
+# Make the legacy notepad.exe launch resolve through Notepad++ using the official IFEO arguments.
+$build = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
+if ($build -ge 22000) {
+    $ifeoPaths = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe\0',
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe\1',
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe\2'
+    )
+} else {
+    $ifeoPaths = @('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe')
+}
+$debugger = '"' + $exe + '" -notepadStyleCmdline -z'
+foreach ($path in $ifeoPaths) {
+    $current = Get-RegSnapshot -Path $path -Name 'Debugger'
+    if ($current.ValueExisted -and [string]$current.Value -ne $debugger) {
+        throw "A different IFEO debugger is already configured at $path. It was not overwritten."
+    }
+}
+
+$winNotepadRemoved = $false
+if ($build -ge 22000) {
+    $notepadPackage = Get-AppxPackage -Name Microsoft.WindowsNotepad -ErrorAction SilentlyContinue
+    if ($notepadPackage) {
+        Write-Host 'Removing the packaged Windows Notepad app for the current user so the documented Windows 11 replacement can take effect...' -ForegroundColor Yellow
+        Remove-AppxPackage -Package $notepadPackage.PackageFullName -ErrorAction Stop
+        $winNotepadRemoved = $true
+        $script:State.AppxNotepadRemoved = $true
+        Save-State
+    }
+    if (Get-AppxPackage -Name Microsoft.WindowsNotepad -ErrorAction SilentlyContinue) {
+        Write-Warning 'Windows Notepad is still installed. File associations and context menus are configured, but IFEO replacement was skipped.'
+        $ifeoPaths = @()
+    }
+}
+
+foreach ($path in $ifeoPaths) { Set-RegValue $path 'Debugger' $debugger }
+
+# Newer Windows 11 builds may not ship a classic notepad.exe stub; add only a zero-byte stub when absent.
+$systemStub = Join-Path $env:windir 'System32\notepad.exe'
+if ($build -ge 22000 -and $ifeoPaths.Count -gt 0 -and -not (Test-Path -LiteralPath $systemStub)) {
+    $appPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\notepad.exe'
+    Set-RegValue $appPath '' $exe
+    [System.IO.File]::WriteAllBytes($systemStub, [byte[]]@())
+    $script:State.SystemStubCreated = $true
+    Save-State
+}
+
+# Remove stale NoOpenWith flags that hide the redirected classic Notepad entry.
+foreach ($path in @('HKCU:\Software\Classes\Applications\notepad.exe', 'HKLM:\Software\Classes\Applications\notepad.exe')) {
+    Remove-RegValue $path 'NoOpenWith'
+}
+
+Save-State
+Write-Host ''
+Write-Host 'Notepad++ installation and configuration completed.' -ForegroundColor Green
+Write-Host "Version: $($release.tag_name)"
+Write-Host "Executable: $exe"
+Write-Host 'Dark UI: enabled (Black tone); syntax theme: DarkModeDefault; editor font: Consolas 10 pt.'
+Write-Host 'Default-app registration: allowed text/code formats only. Existing protected Windows UserChoice defaults were not bypassed.'
+Write-Host 'Excluded: BAT/CMD/BTM and PowerShell script/module/config formats, EXE/DLL/SYS, common image formats and REG registry scripts.'
+if ($protectedExcluded.Count -gt 0) { Write-Warning ('Windows has protected UserChoice defaults still pointing to Notepad++ for: ' + ($protectedExcluded -join ', ') + '. Change those specific types in Default Apps.') }
+Write-Host 'Context menu: Edit with Notepad++ on whitelisted text/code formats only.'
+if ($ifeoPaths.Count -gt 0) { Write-Host 'Notepad.exe replacement: IFEO debugger configured.' -ForegroundColor Green }
+else { Write-Host 'Notepad.exe replacement: not enabled because the packaged Windows Notepad app is still present.' -ForegroundColor Yellow }
+Write-Host ''
+Write-Host 'Opening Windows Default Apps so you can select Notepad++ for allowed extensions that already have a protected UserChoice.'
+Start-Process 'ms-settings:defaultapps'
+Start-Process -FilePath $exe
+Write-Host 'To undo this setup later, rerun this same BAT file with /restore.' -ForegroundColor Cyan
+exit 0
+#</POWERSHELL>
+
+:BAT_MAIN
+ title Notepad++ - Install, Dark Coding Setup and Notepad Replacement
+set "SELF=%~f0"
+set "PSARGS="
+if /i "%~1"=="/restore" set "PSARGS=-Restore"
+fltmc >nul 2>&1
+if errorlevel 1 (
+    echo Requesting Administrator permission...
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ""%SELF%"" %*') -Verb RunAs"
+    exit /b
+)
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$f='%SELF%'; $l=[IO.File]::ReadAllLines($f); $s=[Array]::IndexOf($l,'#<POWERSHELL>'); $e=[Array]::IndexOf($l,'#</POWERSHELL>'); if($s -lt 0 -or $e -le $s){Write-Error 'Embedded setup code was not found.'; exit 2}; $p=Join-Path $env:TEMP ('NppSetup_'+[guid]::NewGuid().ToString('N')+'.ps1'); [IO.File]::WriteAllLines($p,$l[($s+1)..($e-1)],([System.Text.UTF8Encoding]::new($false))); & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p %PSARGS%; $rc=$LASTEXITCODE; Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; exit $rc"
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" echo Setup ended with error code %RC%.
+pause
+exit /b %RC%
+ })
+        foreach ($sfaExtensionKey in $sfaExtensionKeys) {
+            $ext = [string]$sfaExtensionKey.PSChildName
+            if ($allowed -contains $ext) { continue }
+            $menuPath = $sfaRoot + '\' + $ext + '\shell\EditWithNotepadPlusPlus'
+            if (Test-Path -LiteralPath $menuPath) {
+                $menuLabel = [string](Get-ItemProperty -LiteralPath $menuPath -ErrorAction SilentlyContinue).MUIVerb
+                $menuCommand = Get-RegSnapshot -Path ($menuPath + '\command') -Name ''
+                if ($menuLabel -match 'Notepad\+\+' -or ($menuCommand.ValueExisted -and [string]$menuCommand.Value -match 'notepad\+\.exe')) {
+                    [void]$excludedSet.Add($ext)
+                }
+            }
+        }
+    }
+}
+
+$excluded = @($excludedSet | Sort-Object)
+$overlap = @($allowed | Where-Object { $excludedSet.Contains($_) })
+if ($overlap.Count -gt 0) { throw ('Internal association policy error: allowed/excluded overlap: ' + ($overlap -join ', ')) }
 
 # Remove a generic Notepad++ wildcard context-menu verb, then add a whitelist-only menu below.
 $genericPaths = @(
