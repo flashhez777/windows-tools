@@ -337,7 +337,7 @@ $excluded = @(
     '.mp4','.m4v','.mkv','.avi','.mov','.wmv','.mpeg','.mpg','.webm','.asf','.3gp','.3g2','.m2ts','.mts','.vob','.ogv',
     # Documents and archives that should retain their document/archive handlers
     '.pdf','.rtf','.doc','.docx','.docm','.dot','.dotx','.xls','.xlsx','.xlsm','.xlsb','.xlt','.ppt','.pptx','.pptm','.pps','.ppsx','.odt','.ods','.odp','.one','.pub','.vsd','.vsdx',
-    '.zip','.7z','.rar','.tar','.gz','.bz2','.xz','.zst','.tgz','.iso'
+    '.zip','.7z','.rar','.tar','.gz','.bz2','.xz','.zst','.tgz'
 )
 
 $progId = 'Notepad++_file'
