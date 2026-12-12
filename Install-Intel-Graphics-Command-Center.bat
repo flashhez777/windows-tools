@@ -42,6 +42,7 @@ if not exist "%PS1%" (
 
 "%POWERSHELL%" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%PS1%"
 set "RESULT=%ERRORLEVEL%"
+if "%RESULT%"=="1" set "RESULT=91"
 
 goto :cleanup
 
@@ -59,6 +60,7 @@ if not "%RESULT%"=="0" (
     if "%RESULT%"=="40" echo [DETAIL] AppX dependency resolution or package deployment failed.
     if "%RESULT%"=="50" echo [DETAIL] Installed package or IGCC.exe verification / shortcut creation failed.
     if "%RESULT%"=="90" echo [DETAIL] Embedded PowerShell extraction or launcher setup failed.
+    if "%RESULT%"=="91" echo [DETAIL] PowerShell failed before the installer error handler assigned a code; inspect parser or startup diagnostics above.
 ) else (
     echo [DONE] Installation and shortcut workflow completed.
 )
