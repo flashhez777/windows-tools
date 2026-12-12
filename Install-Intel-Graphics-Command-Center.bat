@@ -99,237 +99,101 @@ function Write-Log {
 }
 
 function Get-NativeArchitecture {
-    $architecture = $env:PROCESSOR_ARCHITEW6432
-    if ([string]::IsNullOrWhiteSpace($architecture)) {
-        $architecture = $env:PROCESSOR_ARCHITECTURE
-    }
-
-    switch -Regex ($architecture) {
-        '(?i)^ARM64$' { return 'arm64' }
-        '(?i)^AMD64$' { return 'x64' }
-        '(?i)^x86$'   { return 'x86' }
-        '(?i)^ARM$'   { return 'arm' }
-        default {
-            if ([Environment]::Is64BitOperatingSystem) { return 'x64' }
-            return 'x86'
-        }
-    }
+    $a=$env:PROCESSOR_ARCHITEW6432;if(-not $a){$a=$env:PROCESSOR_ARCHITECTURE}
+    switch -Regex ($a) {'(?i)^ARM64$'{return 'arm64'}'(?i)^AMD64$'{return 'x64'}'(?i)^x86$'{return 'x86'}'(?i)^ARM$'{return 'arm'}default{if([Environment]::Is64BitOperatingSystem){return 'x64'};return 'x86'}}
 }
-
+function Get-CompatibleArchitectures {
+    param([Parameter(Mandatory=$true)][string]$TargetArchitecture)
+    switch($TargetArchitecture.ToLowerInvariant()){'arm64'{if([Environment]::OSVersion.Version.Build -ge 22000){return @('arm64','x64','x86','neutral')};return @('arm64','x86','neutral')}'x64'{return @('x64','x86','neutral')}'x86'{return @('x86','neutral')}'arm'{return @('arm','neutral')}default{return @('neutral')}}
+}
+function Get-ArchitectureRank {
+    param([Parameter(Mandatory=$true)][string]$PackageArchitecture,[Parameter(Mandatory=$true)][string]$TargetArchitecture)
+    $a=@(Get-CompatibleArchitectures -TargetArchitecture $TargetArchitecture);$i=[Array]::IndexOf($a,$PackageArchitecture.ToLowerInvariant());if($i -lt 0){return 999};return $i
+}
 function Read-ZipEntryText {
-    param(
-        [Parameter(Mandatory = $true)]$Archive,
-        [Parameter(Mandatory = $true)][string]$EntryName
-    )
-
-    $entry = $Archive.Entries |
-        Where-Object { [IO.Path]::GetFileName($_.FullName) -ieq $EntryName } |
-        Select-Object -First 1
-
-    if (-not $entry) { return $null }
-
-    $stream = $entry.Open()
-    try {
-        $reader = New-Object IO.StreamReader($stream)
-        try { return $reader.ReadToEnd() }
-        finally { $reader.Dispose() }
-    }
-    finally {
-        $stream.Dispose()
-    }
+    param([Parameter(Mandatory=$true)]$Archive,[Parameter(Mandatory=$true)][string]$EntryName)
+    $entry=$Archive.Entries | Where-Object {$_.FullName -ieq $EntryName} | Select-Object -First 1
+    if(-not $entry){return $null};$stream=$entry.Open()
+    try{$reader=New-Object IO.StreamReader($stream);try{return $reader.ReadToEnd()}finally{$reader.Dispose()}}finally{$stream.Dispose()}
 }
-
 function Convert-ManifestXmlToInfo {
-    param([Parameter(Mandatory = $true)][string]$XmlText)
-
-    try { [xml]$xml = $XmlText }
-    catch { return $null }
-
-    $identity = $xml.SelectSingleNode("//*[local-name()='Identity']")
-    if (-not $identity) { return $null }
-
-    $name = $identity.GetAttribute('Name')
-    if ([string]::IsNullOrWhiteSpace($name)) { return $null }
-
-    $version = [version]'0.0'
-    $versionText = $identity.GetAttribute('Version')
-    if (-not [string]::IsNullOrWhiteSpace($versionText)) {
-        try { $version = [version]$versionText } catch { }
+    param([Parameter(Mandatory=$true)][string]$XmlText)
+    try{$xml=New-Object System.Xml.XmlDocument;$xml.XmlResolver=$null;$xml.LoadXml($XmlText)}catch{return $null}
+    $id=$xml.SelectSingleNode("//*[local-name()='Identity']");if(-not $id){return $null}
+    $name=$id.GetAttribute('Name');$publisher=$id.GetAttribute('Publisher');$vt=$id.GetAttribute('Version')
+    if(-not $name -or -not $vt){return $null};$v=$null;if(-not [version]::TryParse($vt,[ref]$v)){return $null}
+    $a=$id.GetAttribute('ProcessorArchitecture');if(-not $a){$a=$id.GetAttribute('Architecture')};if(-not $a){$a='neutral'};$a=$a.ToLowerInvariant()
+    if($a -notin @('x86','x64','arm','arm64','neutral')){return $null}
+    $fw=$xml.SelectSingleNode("//*[local-name()='Properties']/*[local-name()='Framework']");$isFw=$false;if($fw -and $fw.InnerText.Trim() -ieq 'true'){$isFw=$true}
+    $deps=New-Object System.Collections.Generic.List[object]
+    foreach($d in $xml.SelectNodes("//*[local-name()='Dependencies']/*[local-name()='PackageDependency']")){
+        $n=$d.GetAttribute('Name');if(-not $n){continue}
+        $opt=$d.Attributes | Where-Object {$_.LocalName -ieq 'Optional'} | Select-Object -First 1;if($opt -and $opt.Value -ieq 'true'){continue}
+        $min=[version]'0.0.0.0';$mt=$d.GetAttribute('MinVersion');if($mt){$pv=$null;if(-not [version]::TryParse($mt,[ref]$pv)){return $null};$min=$pv}
+        $deps.Add([pscustomobject]@{Name=$n;Publisher=$d.GetAttribute('Publisher');MinVersion=$min})
     }
-
-    $architecture = $identity.GetAttribute('ProcessorArchitecture')
-    if ([string]::IsNullOrWhiteSpace($architecture)) {
-        $architecture = $identity.GetAttribute('Architecture')
-    }
-    if ([string]::IsNullOrWhiteSpace($architecture)) { $architecture = 'neutral' }
-
-    $frameworkNode = $xml.SelectSingleNode("//*[local-name()='Properties']/*[local-name()='Framework']")
-    $isFramework = $false
-    if ($frameworkNode -and $frameworkNode.InnerText.Trim() -ieq 'true') {
-        $isFramework = $true
-    }
-
-    $dependencies = @()
-    foreach ($node in $xml.SelectNodes("//*[local-name()='PackageDependency']")) {
-        $dependencyName = $node.GetAttribute('Name')
-        if ([string]::IsNullOrWhiteSpace($dependencyName)) { continue }
-
-        $minimumVersion = [version]'0.0'
-        $minimumText = $node.GetAttribute('MinVersion')
-        if (-not [string]::IsNullOrWhiteSpace($minimumText)) {
-            try { $minimumVersion = [version]$minimumText } catch { }
-        }
-
-        $dependencies += [pscustomobject]@{
-            Name       = $dependencyName
-            MinVersion = $minimumVersion
-        }
-    }
-
-    $dependencies = @(
-        $dependencies |
-            Group-Object Name |
-            ForEach-Object {
-                $_.Group | Sort-Object MinVersion -Descending | Select-Object -First 1
-            }
-    )
-
-    return [pscustomobject]@{
-        Name         = $name
-        Version      = $version
-        Architecture = $architecture.ToLowerInvariant()
-        Framework    = $isFramework
-        Dependencies = $dependencies
-    }
+    $deps=@($deps | Group-Object { "$($_.Name)|$($_.Publisher)" } | ForEach-Object {$_.Group | Sort-Object MinVersion -Descending | Select-Object -First 1})
+    return [pscustomobject]@{Name=$name;Publisher=$publisher;Version=$v;Architecture=$a;Framework=$isFw;Dependencies=$deps}
 }
-
 function Get-PackageMetadata {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][string]$TargetArchitecture
-    )
-
-    $result = [pscustomobject]@{
-        Path         = $Path
-        FileName     = [IO.Path]::GetFileName($Path)
-        Name         = ''
-        Version      = [version]'0.0'
-        Architecture = 'neutral'
-        Framework    = $false
-        Dependencies = @()
-        ParseOK      = $false
-    }
-
-    $archive = $null
-    try {
-        $archive = [System.IO.Compression.ZipFile]::OpenRead($Path)
-
-        # A regular APPX/MSIX package has AppxManifest.xml at the archive root.
-        $manifestText = Read-ZipEntryText -Archive $archive -EntryName 'AppxManifest.xml'
-        if ($manifestText) {
-            $info = Convert-ManifestXmlToInfo -XmlText $manifestText
-            if ($info) {
-                $result.Name = $info.Name
-                $result.Version = $info.Version
-                $result.Architecture = $info.Architecture
-                $result.Framework = $info.Framework
-                $result.Dependencies = @($info.Dependencies)
-                $result.ParseOK = $true
+    param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][string]$TargetArchitecture)
+    $r=[pscustomobject]@{Path=$Path;FileName=[IO.Path]::GetFileName($Path);Name='';Publisher='';Version=[version]'0.0.0.0';Architecture='neutral';Framework=$false;Dependencies=@();ParseOK=$false;ParseError=''}
+    $z=$null
+    try{
+        $z=[System.IO.Compression.ZipFile]::OpenRead($Path);$mt=Read-ZipEntryText -Archive $z -EntryName 'AppxManifest.xml'
+        if($mt){$i=Convert-ManifestXmlToInfo -XmlText $mt;if(-not $i){throw 'Invalid APPX/MSIX manifest.'};$r.Name=$i.Name;$r.Publisher=$i.Publisher;$r.Version=$i.Version;$r.Architecture=$i.Architecture;$r.Framework=$i.Framework;$r.Dependencies=@($i.Dependencies);$r.ParseOK=$true}
+        else{
+            $bt=Read-ZipEntryText -Archive $z -EntryName 'AppxBundleManifest.xml';if(-not $bt){throw 'No package or bundle manifest.'}
+            $bi=Convert-ManifestXmlToInfo -XmlText $bt;if(-not $bi){throw 'Invalid bundle identity.'}
+            $r.Name=$bi.Name;$r.Publisher=$bi.Publisher;$r.Version=$bi.Version;$valid=0
+            $bx=New-Object System.Xml.XmlDocument;$bx.XmlResolver=$null;$bx.LoadXml($bt)
+            foreach($pn in $bx.SelectNodes("//*[local-name()='Packages']/*[local-name()='Package']")){
+                if($pn.GetAttribute('Type') -notin @('app','application')){continue}
+                if($pn.GetAttribute('ResourceId')){continue}
+                $pa=$pn.GetAttribute('Architecture');if(-not $pa){$pa='neutral'};$pa=$pa.ToLowerInvariant()
+                if($pa -notin @('x86','x64','arm','arm64','neutral') -or $pa -notin @(Get-CompatibleArchitectures -TargetArchitecture $TargetArchitecture)){continue}
+                $file=$pn.GetAttribute('FileName');if(-not $file){continue}
+                $e=$z.Entries | Where-Object {$_.FullName -ieq $file} | Select-Object -First 1;if(-not $e){continue}
+                $s=$null;$m=$null;$iz=$null;$ii=$null
+                try{$s=$e.Open();$m=New-Object IO.MemoryStream;$s.CopyTo($m);$m.Position=0;$iz=[System.IO.Compression.ZipArchive]::new($m,[System.IO.Compression.ZipArchiveMode]::Read,$true);$it=Read-ZipEntryText -Archive $iz -EntryName 'AppxManifest.xml';if($it){$ii=Convert-ManifestXmlToInfo -XmlText $it}}
+                catch{continue}finally{if($iz){$iz.Dispose()};if($s){$s.Dispose()};if($m){$m.Dispose()}}
+                if(-not $ii -or $ii.Name -ine $bi.Name){continue}
+                if($bi.Publisher -and $ii.Publisher -and $bi.Publisher -ine $ii.Publisher){continue}
+                if($pa -ne 'neutral' -and $ii.Architecture -ne 'neutral' -and $pa -ine $ii.Architecture){continue}
+                if($ii.Architecture -notin @(Get-CompatibleArchitectures -TargetArchitecture $TargetArchitecture)){continue}
+                $valid++;if(-not $r.Publisher){$r.Publisher=$ii.Publisher};if($ii.Framework){$r.Framework=$true};$r.Dependencies+=@($ii.Dependencies)
             }
+            if($valid -gt 0){$r.ParseOK=$true}else{throw "Bundle has no compatible app payload for $TargetArchitecture."}
         }
-        else {
-            # A bundle contains AppxBundleManifest.xml and nested APPX/MSIX files.
-            $bundleText = Read-ZipEntryText -Archive $archive -EntryName 'AppxBundleManifest.xml'
-            if ($bundleText) {
-                $bundleInfo = Convert-ManifestXmlToInfo -XmlText $bundleText
-                if ($bundleInfo) {
-                    $result.Name = $bundleInfo.Name
-                    $result.Version = $bundleInfo.Version
-                    $result.Architecture = 'neutral'
-                    $result.ParseOK = $true
-                }
-
-                [xml]$bundleXml = $bundleText
-                foreach ($packageNode in $bundleXml.SelectNodes("//*[local-name()='Package']")) {
-                    $payloadName = $packageNode.GetAttribute('FileName')
-                    if ([string]::IsNullOrWhiteSpace($payloadName)) { continue }
-
-                    $payloadArchitecture = $packageNode.GetAttribute('Architecture').ToLowerInvariant()
-                    if ($payloadArchitecture -and $payloadArchitecture -ne 'neutral' -and
-                        $payloadArchitecture -ne $TargetArchitecture) {
-                        continue
-                    }
-
-                    $resourceId = $packageNode.GetAttribute('ResourceId')
-                    if (-not [string]::IsNullOrWhiteSpace($resourceId)) { continue }
-
-                    $payloadLeaf = [IO.Path]::GetFileName($payloadName)
-                    $payloadEntry = $archive.Entries |
-                        Where-Object { [IO.Path]::GetFileName($_.FullName) -ieq $payloadLeaf } |
-                        Select-Object -First 1
-                    if (-not $payloadEntry) { continue }
-
-                    $payloadStream = $payloadEntry.Open()
-                    $memory = New-Object IO.MemoryStream
-                    $innerArchive = $null
-                    try {
-                        $payloadStream.CopyTo($memory)
-                        $memory.Position = 0
-                        $innerArchive = [System.IO.Compression.ZipArchive]::new(
-                            $memory,
-                            [System.IO.Compression.ZipArchiveMode]::Read,
-                            $true
-                        )
-
-                        $innerManifestText = Read-ZipEntryText -Archive $innerArchive -EntryName 'AppxManifest.xml'
-                        if (-not $innerManifestText) { continue }
-
-                        $innerInfo = Convert-ManifestXmlToInfo -XmlText $innerManifestText
-                        if (-not $innerInfo) { continue }
-
-                        if (-not $result.Name) { $result.Name = $innerInfo.Name }
-                        if ($result.Version -eq [version]'0.0') { $result.Version = $innerInfo.Version }
-                        if ($innerInfo.Framework) { $result.Framework = $true }
-                        if ($innerInfo.Dependencies.Count -gt 0) {
-                            $result.Dependencies += @($innerInfo.Dependencies)
-                        }
-                    }
-                    finally {
-                        if ($innerArchive) { $innerArchive.Dispose() }
-                        $payloadStream.Dispose()
-                        $memory.Dispose()
-                    }
-                }
-            }
-        }
-    }
-    catch {
-        # Damaged, non-ZIP, or unsupported files remain unselected.
-    }
-    finally {
-        if ($archive) { $archive.Dispose() }
-    }
-
-    if ($result.Dependencies.Count -gt 0) {
-        $result.Dependencies = @(
-            $result.Dependencies |
-                Group-Object Name |
-                ForEach-Object {
-                    $_.Group | Sort-Object MinVersion -Descending | Select-Object -First 1
-                }
-        )
-    }
-
-    return $result
+    }catch{$r.ParseError=$_.Exception.Message;$r.ParseOK=$false}finally{if($z){$z.Dispose()}}
+    if($r.Dependencies.Count -gt 0){$r.Dependencies=@($r.Dependencies | Group-Object { "$($_.Name)|$($_.Publisher)" } | ForEach-Object {$_.Group | Sort-Object MinVersion -Descending | Select-Object -First 1})}
+    return $r
 }
-
 function Test-ArchitectureCompatible {
-    param($Package, [string]$TargetArchitecture)
-
-    $packageArchitecture = [string]$Package.Architecture
-    return ([string]::IsNullOrWhiteSpace($packageArchitecture) -or
-        $packageArchitecture -eq 'neutral' -or
-        $packageArchitecture -eq $TargetArchitecture)
+    param($Package,[string]$TargetArchitecture)
+    $a=[string]$Package.Architecture;if(-not $a){$a='neutral'};return ($a.ToLowerInvariant() -in @(Get-CompatibleArchitectures -TargetArchitecture $TargetArchitecture))
+}
+function Resolve-RequiredDependencies {
+    param([Parameter(Mandatory=$true)]$MainPackage,[Parameter(Mandatory=$true)][object[]]$PackageCatalog,[Parameter(Mandatory=$true)][string]$TargetArchitecture)
+    $q=New-Object System.Collections.Generic.List[object];foreach($d in @($MainPackage.Dependencies)){$q.Add($d)}
+    $visited=@{};$selected=@{};$missing=@{}
+    while($q.Count -gt 0){
+        $d=$q[0];$q.RemoveAt(0);$n=[string]$d.Name;$pub=([string]$d.Publisher).Trim();$min=[version]$d.MinVersion;$key=$n.ToLowerInvariant()+'|'+$pub.ToLowerInvariant()
+        if($visited.ContainsKey($key) -and [version]$visited[$key] -ge $min){continue};$visited[$key]=$min
+        $installed=@(Get-AppxPackage -Name $n -ErrorAction SilentlyContinue | Where-Object {
+            $ok=$false;try{$ok=([version]$_.Version -ge $min)}catch{}
+            if(-not $ok){return $false};if($pub -and ([string]$_.Publisher -ine $pub)){return $false}
+            $ia=[string]$_.Architecture;if($ia -and -not (Test-ArchitectureCompatible -Package ([pscustomobject]@{Architecture=$ia}) -TargetArchitecture $TargetArchitecture)){return $false};return $true
+        })
+        if($installed.Count){Write-Log "Dependency already installed: $n $($installed[0].Version)" 'OK';if($selected.ContainsKey($key)){$selected.Remove($key)};if($missing.ContainsKey($key)){$missing.Remove($key)};continue}
+        $options=@($PackageCatalog | Where-Object {$_.Framework -and $_.Name -ieq $n -and $_.Version -ge $min -and (-not $pub -or $_.Publisher -ieq $pub) -and (Test-ArchitectureCompatible -Package $_ -TargetArchitecture $TargetArchitecture)} | Sort-Object Version -Descending)
+        if(-not $options.Count){$missing[$key]="$n (publisher '$pub', minimum $min)";continue}
+        $choice=$options[0];$selected[$key]=$choice;if($missing.ContainsKey($key)){$missing.Remove($key)}
+        Write-Log "Selected framework dependency: $($choice.Name) $($choice.Version)" 'OK'
+        foreach($child in @($choice.Dependencies)){$q.Add($child)}
+    }
+    $paths=New-Object System.Collections.Generic.List[string];foreach($item in $selected.Values){if(-not $paths.Contains($item.Path)){$paths.Add($item.Path)}}
+    return [pscustomobject]@{Paths=@($paths.ToArray());Missing=@($missing.Values)}
 }
 
 function Get-StorePackageLinks {
@@ -547,96 +411,29 @@ function Save-StorePackages {
     return $saved.ToArray()
 }
 
+function Get-IntelExecutablePath {
+    param([Parameter(Mandatory=$true)]$Package)
+    if(-not $Package.InstallLocation -or -not (Test-Path -LiteralPath $Package.InstallLocation -PathType Container)){return $null}
+    $m=Get-AppxPackageManifest -Package $Package.PackageFullName -ErrorAction Stop;$apps=$m.SelectNodes("//*[local-name()='Applications']/*[local-name()='Application']")
+    if(-not $apps){return $null};$root=[IO.Path]::GetFullPath($Package.InstallLocation);$prefix=$root.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar))+[IO.Path]::DirectorySeparatorChar
+    foreach($a in $apps){if(-not $a.GetAttribute('Id') -or $a.GetAttribute('AppListEntry') -ieq 'none'){continue};$ex=$a.GetAttribute('Executable');if($ex){try{$candidate=[IO.Path]::GetFullPath((Join-Path $root $ex));if($candidate.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($candidate) -ieq 'IGCC.exe' -and (Test-Path -LiteralPath $candidate -PathType Leaf)){return $candidate}}catch{}}}
+    $candidate=Join-Path $root 'IGCC.exe';if(Test-Path -LiteralPath $candidate -PathType Leaf){return $candidate}
+    $found=Get-ChildItem -LiteralPath $root -Filter 'IGCC.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1;if($found){return $found.FullName};return $null
+}
 function New-IntelDesktopShortcut {
-    param([Parameter(Mandatory = $true)]$Package)
-
-    $manifest = Get-AppxPackageManifest -Package $Package -ErrorAction Stop
-    $applicationNodes = $manifest.SelectNodes("//*[local-name()='Applications']/*[local-name()='Application']")
-    if (-not $applicationNodes -or $applicationNodes.Count -eq 0) {
-        throw 'The installed package manifest does not declare a launchable application.'
-    }
-
-    $selectedApplication = $null
-    foreach ($applicationNode in $applicationNodes) {
-        $applicationId = $applicationNode.GetAttribute('Id')
-        $appListEntry = $applicationNode.GetAttribute('AppListEntry')
-        if ([string]::IsNullOrWhiteSpace($applicationId)) { continue }
-        if ($appListEntry -ieq 'none') { continue }
-        $selectedApplication = $applicationNode
-        break
-    }
-
-    if (-not $selectedApplication) {
-        throw 'No Start-menu-visible application entry was found in the installed package.'
-    }
-
-    # Resolve Intel's actual executable inside its installed WindowsApps package.
-    # The desktop shortcut must target IGCC.exe directly.
-    $executablePath = Join-Path $Package.InstallLocation 'IGCC.exe'
-    if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
-        $manifestExecutable = $selectedApplication.GetAttribute('Executable')
-        if (-not [string]::IsNullOrWhiteSpace($manifestExecutable)) {
-            $candidatePath = Join-Path $Package.InstallLocation $manifestExecutable
-            if ([IO.Path]::GetFileName($candidatePath) -ieq 'IGCC.exe' -and
-                (Test-Path -LiteralPath $candidatePath -PathType Leaf)) {
-                $executablePath = $candidatePath
-            }
-        }
-    }
-    if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
-        $discoveredExecutable = Get-ChildItem -LiteralPath $Package.InstallLocation -Filter 'IGCC.exe' -File -Recurse -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-        if ($discoveredExecutable) { $executablePath = $discoveredExecutable.FullName }
-    }
-    if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
-        throw "Could not locate IGCC.exe in the installed package directory: $($Package.InstallLocation)"
-    }
-
-    $desktopDirectory = [Environment]::GetFolderPath('DesktopDirectory')
-    if ([string]::IsNullOrWhiteSpace($desktopDirectory)) {
-        $desktopDirectory = [Environment]::GetFolderPath('Desktop')
-    }
-    if ([string]::IsNullOrWhiteSpace($desktopDirectory) -or
-        -not (Test-Path -LiteralPath $desktopDirectory -PathType Container)) {
-        throw 'The current user desktop folder could not be resolved.'
-    }
-
-    $shortcutPath = Join-Path $desktopDirectory 'Intel Graphics Command Center.lnk'
-    $shell = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = $executablePath
-    $shortcut.Arguments = ''
-    $shortcut.WorkingDirectory = Split-Path -LiteralPath $executablePath -Parent
-    $shortcut.Description = 'Open Intel Graphics Command Center (IGCC.exe)'
-
-    # Prefer the app's own 44-pixel visual asset when it exists in the package install directory.
-    $visualElements = $selectedApplication.SelectSingleNode("*[local-name()='VisualElements']")
-    if ($visualElements) {
-        $logoName = $visualElements.GetAttribute('Square44x44Logo')
-        if (-not [string]::IsNullOrWhiteSpace($logoName)) {
-            $logoPath = Join-Path $Package.InstallLocation $logoName
-            if (Test-Path -LiteralPath $logoPath -PathType Leaf) {
-                $shortcut.IconLocation = "$logoPath,0"
-            }
-        }
-    }
-
-    if ([string]::IsNullOrWhiteSpace($shortcut.IconLocation)) {
-        $shortcut.IconLocation = "$executablePath,0"
-    }
-
-    $shortcut.Save()
-    if (-not (Test-Path -LiteralPath $shortcutPath -PathType Leaf)) {
-        throw 'The desktop shortcut could not be created.'
-    }
-
-    # Read the saved .lnk back to verify its target is IGCC.exe itself.
-    $savedShortcut = $shell.CreateShortcut($shortcutPath)
-    if ([IO.Path]::GetFullPath($savedShortcut.TargetPath) -ine [IO.Path]::GetFullPath($executablePath)) {
-        throw 'The desktop shortcut was saved with an unexpected target path.'
-    }
-
-    return $shortcutPath
+    param([Parameter(Mandatory=$true)]$Package)
+    $m=Get-AppxPackageManifest -Package $Package.PackageFullName -ErrorAction Stop;$apps=$m.SelectNodes("//*[local-name()='Applications']/*[local-name()='Application']")
+    if(-not $apps){throw 'Installed app manifest contains no Application entry.'}
+    $visible=$false;foreach($a in $apps){if($a.GetAttribute('Id') -and $a.GetAttribute('AppListEntry') -ine 'none'){$visible=$true;break}}
+    if(-not $visible){throw 'No Start-menu-visible application entry found.'}
+    $exe=Get-IntelExecutablePath -Package $Package;if(-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)){throw "IGCC.exe not found in package $($Package.InstallLocation)"}
+    $desktop=[Environment]::GetFolderPath('DesktopDirectory');if(-not $desktop){$desktop=[Environment]::GetFolderPath('Desktop')}
+    if(-not $desktop -or -not (Test-Path -LiteralPath $desktop -PathType Container)){throw 'Desktop folder could not be resolved.'}
+    $link=Join-Path $desktop 'Intel Graphics Command Center.lnk';$shell=New-Object -ComObject WScript.Shell;$s=$shell.CreateShortcut($link)
+    $s.TargetPath=$exe;$s.Arguments='';$s.WorkingDirectory=Split-Path -LiteralPath $exe -Parent;$s.Description='Intel Graphics Command Center (IGCC.exe)';$s.IconLocation="$exe,0";$s.Save()
+    if(-not (Test-Path -LiteralPath $link -PathType Leaf)){throw 'Desktop shortcut was not created.'}
+    $saved=$shell.CreateShortcut($link);if([IO.Path]::GetFullPath($saved.TargetPath) -ine [IO.Path]::GetFullPath($exe)){throw 'Saved shortcut target is not IGCC.exe.'}
+    return $link
 }
 
 try {
@@ -714,87 +511,25 @@ try {
     Write-Host ''
     Write-Log "Main application package: $($main.Name) $($main.Version)"
 
-    $installedPackage = $currentlyInstalled |
-        Sort-Object Version -Descending |
-        Select-Object -First 1
-    $skipInstall = $false
-
-    if ($installedPackage -and ([version]$installedPackage.Version -ge [version]$main.Version)) {
-        $skipInstall = $true
-        Write-Log "Installed version $($installedPackage.Version) is equal to or newer than the downloaded version $($main.Version). Skipping a downgrade/reinstall." 'OK'
-    }
-
-    if (-not $skipInstall) {
-        $requiredDependencies = @($main.Dependencies)
-        if ($requiredDependencies.Count -eq 0) {
-            Write-Log 'The main manifest did not declare PackageDependency entries. Installation will be attempted without adding unrelated frameworks.' 'WARN'
-        }
-
-        $dependencyPaths = New-Object System.Collections.Generic.List[string]
-        $missingDependencies = New-Object System.Collections.Generic.List[string]
-
-        foreach ($dependency in $requiredDependencies) {
-            $installedDependency = @(
-                Get-AppxPackage -Name $dependency.Name -ErrorAction SilentlyContinue |
-                    Where-Object {
-                        try { [version]$_.Version -ge [version]$dependency.MinVersion }
-                        catch { $false }
-                    }
-            )
-
-            if ($installedDependency.Count -gt 0) {
-                Write-Log "Dependency already installed: $($dependency.Name) $($installedDependency[0].Version)" 'OK'
-                continue
-            }
-
-            $matchingPackages = @(
-                $packageInfo |
-                    Where-Object {
-                        $_.Framework -and
-                        $_.Name -ieq $dependency.Name -and
-                        $_.Version -ge [version]$dependency.MinVersion
-                    } |
-                    Sort-Object Version -Descending
-            )
-
-            if ($matchingPackages.Count -eq 0) {
-                $missingDependencies.Add("$($dependency.Name) (minimum $($dependency.MinVersion))")
-                continue
-            }
-
-            $selectedDependency = $matchingPackages[0]
-            if (-not $dependencyPaths.Contains($selectedDependency.Path)) {
-                $dependencyPaths.Add($selectedDependency.Path)
-            }
-            Write-Log "Selected dependency: $($selectedDependency.Name) $($selectedDependency.Version)" 'OK'
-        }
-
-        if ($missingDependencies.Count -gt 0) {
-            Write-Log ('Missing required dependencies: ' + ($missingDependencies -join '; ')) 'ERROR'
-            throw 'One or more manifest-required framework dependencies are missing. The main application was not installed.'
-        }
-
-        Write-Log "Dependency package files selected: $($dependencyPaths.Count)"
-        Write-Log 'Installing the application with its manifest-matched dependencies...'
-
-        $installParameters = @{
-            Path        = $main.Path
-            ErrorAction = 'Stop'
-        }
-        if ($dependencyPaths.Count -gt 0) {
-            $installParameters.DependencyPath = [string[]]$dependencyPaths.ToArray()
-        }
-        Add-AppxPackage @installParameters
-
-        for ($verifyAttempt = 0; $verifyAttempt -lt 15; $verifyAttempt++) {
-            $installedPackage = Get-AppxPackage -Name $ExpectedPackageName -ErrorAction SilentlyContinue |
-                Sort-Object Version -Descending |
-                Select-Object -First 1
-            if ($installedPackage) { break }
-            Start-Sleep -Seconds 1
+    $installedPackage=$currentlyInstalled | Sort-Object Version -Descending | Select-Object -First 1
+    $skipInstall=$false
+    if($installedPackage -and ([version]$installedPackage.Version -ge [version]$main.Version)){
+        $existingExe=$null;try{$existingExe=Get-IntelExecutablePath -Package $installedPackage}catch{Write-Log "Installed package check failed: $($_.Exception.Message)" 'WARN'}
+        if($existingExe -and (Test-Path -LiteralPath $existingExe -PathType Leaf)){$skipInstall=$true;Write-Log 'Installed IGCC version is current; skipping reinstall/downgrade.' 'OK'}
+        else{
+            $manifestPath=Join-Path $installedPackage.InstallLocation 'AppxManifest.xml'
+            if(Test-Path -LiteralPath $manifestPath -PathType Leaf){try{Add-AppxPackage -Path $manifestPath -Register -DisableDevelopmentMode -ErrorAction Stop;Start-Sleep -Seconds 2;$installedPackage=Get-AppxPackage -Name $ExpectedPackageName -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1;if($installedPackage){$existingExe=Get-IntelExecutablePath -Package $installedPackage;if($existingExe -and (Test-Path -LiteralPath $existingExe -PathType Leaf)){$skipInstall=$true;Write-Log 'Existing package re-registered successfully.' 'OK'}}}catch{Write-Log "Package re-registration failed: $($_.Exception.Message)" 'WARN'}}
+            if(-not $skipInstall -and $installedPackage -and ([version]$installedPackage.Version -gt [version]$main.Version)){throw 'A newer damaged IGCC version is installed. The downloaded package is older; refusing to downgrade. Repair the app in Windows Settings first.'}
         }
     }
-
+    if(-not $skipInstall){
+        $resolution=Resolve-RequiredDependencies -MainPackage $main -PackageCatalog $packageInfo -TargetArchitecture $targetArch
+        if($resolution.Missing.Count){Write-Log ('Missing dependencies: '+($resolution.Missing -join '; ')) 'ERROR';throw 'Required or transitive framework dependencies are missing; deployment was not started.'}
+        $dependencyPaths=@($resolution.Paths);$parameters=@{Path=$main.Path;ErrorAction='Stop'}
+        if($dependencyPaths.Count){$parameters.DependencyPath=[string[]]$dependencyPaths}
+        Add-AppxPackage @parameters
+        for($attempt=0;$attempt -lt 20;$attempt++){$installedPackage=Get-AppxPackage -Name $ExpectedPackageName -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1;if($installedPackage -and ([version]$installedPackage.Version -ge [version]$main.Version)){break};Start-Sleep -Seconds 1}
+    }
     if (-not $installedPackage) {
         throw 'Windows did not report the Intel Graphics Command Center package as installed after the install workflow.'
     }
@@ -802,10 +537,11 @@ try {
         throw "Windows reports version $($installedPackage.Version), which is older than the requested package version $($main.Version)."
     }
 
+    $installedExecutable=Get-IntelExecutablePath -Package $installedPackage
+    if(-not $installedExecutable -or -not (Test-Path -LiteralPath $installedExecutable -PathType Leaf)){throw 'Windows reports the app installed, but IGCC.exe could not be verified.'}
     Write-Log "Installation state verified. Installed version: $($installedPackage.Version)" 'OK'
-
-    # Shortcut creation intentionally occurs only after Windows confirms installation.
-    $desktopShortcut = New-IntelDesktopShortcut -Package $installedPackage
+    Write-Log "Verified Intel executable: $installedExecutable" 'OK'
+    $desktopShortcut=New-IntelDesktopShortcut -Package $installedPackage
     Write-Log "Desktop shortcut created: $desktopShortcut" 'OK'
 
     Write-Host ''
