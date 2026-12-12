@@ -86,7 +86,7 @@ function Save-RegistrySnapshot {
 
     $manifest = [pscustomobject]@{
         Created = (Get-Date).ToString('o')
-        MicrosoftUpdateWasRegistered = Get-MicrosoftUpdateRegistration
+        MicrosoftUpdateWasRegistered = (Get-MicrosoftUpdateRegistration)
         Keys = @($snapshot)
     }
     $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $folder 'manifest.json') -Encoding UTF8
