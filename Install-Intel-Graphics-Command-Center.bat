@@ -287,10 +287,15 @@ function Get-PackageMetadata {
             $result.ParseOK = $true
         }
         else {
-            # APPX/MSIX bundle. Only inspect application payloads for a
-            # compatible architecture; resource payloads are not install roots.
-            $bundleText = Read-ZipEntryText -Archive $archive -EntryName 'AppxBundleManifest.xml'
-            if (-not $bundleText) { throw 'Neither AppxManifest.xml nor AppxBundleManifest.xml was found.' }
+            # APPX/MSIX bundle manifests are stored under AppxMetadata.
+            # Keep the root-level fallback for non-standard/legacy bundle writers.
+            $bundleText = Read-ZipEntryText -Archive $archive -EntryName 'AppxMetadata/AppxBundleManifest.xml'
+            if (-not $bundleText) {
+                $bundleText = Read-ZipEntryText -Archive $archive -EntryName 'AppxBundleManifest.xml'
+            }
+            if (-not $bundleText) {
+                throw 'Neither AppxManifest.xml nor AppxMetadata/AppxBundleManifest.xml was found.'
+            }
 
             $bundleInfo = Convert-ManifestXmlToInfo -XmlText $bundleText
             if (-not $bundleInfo) { throw 'The AppxBundleManifest.xml identity or version is invalid.' }
@@ -301,6 +306,8 @@ function Get-PackageMetadata {
             $result.Architecture = 'neutral'
 
             $compatibleApplicationPayloadCount = 0
+            $bestPayloadArchitectureRank = 999
+            $bestPayloadArchitecture = 'neutral'
             $bundleXml = New-Object System.Xml.XmlDocument
             $bundleXml.XmlResolver = $null
             $bundleXml.LoadXml($bundleText)
@@ -308,8 +315,8 @@ function Get-PackageMetadata {
 
             foreach ($packageNode in $packageNodes) {
                 $packageType = $packageNode.GetAttribute('Type')
-                # Bundle schema defaults Type to 'resource'. The executable payload type
-                # is 'app'; tolerate 'application' from nonstandard bundle producers too.
+                # Bundle producers use 'app' or 'application' for executable
+                # payloads; resource-only packages are not install roots.
                 if ($packageType -notin @('app', 'application')) { continue }
 
                 $resourceId = $packageNode.GetAttribute('ResourceId')
@@ -326,9 +333,22 @@ function Get-PackageMetadata {
                 $payloadName = $packageNode.GetAttribute('FileName')
                 if ([string]::IsNullOrWhiteSpace($payloadName)) { continue }
 
+                # Bundle FileName values may contain subdirectories. ZIP entry
+                # paths use forward slashes even when a manifest uses backslashes.
+                $normalizedPayloadName = $payloadName.Replace('\', '/')
                 $payloadEntry = $archive.Entries |
-                    Where-Object { $_.FullName -ieq $payloadName } |
+                    Where-Object { $_.FullName.Replace('\', '/') -ieq $normalizedPayloadName } |
                     Select-Object -First 1
+
+                # Some bundle writers store a leaf-only FileName while placing
+                # the package in a subdirectory. Accept that only when unique.
+                if (-not $payloadEntry -and $normalizedPayloadName -notmatch '/') {
+                    $leafMatches = @(
+                        $archive.Entries |
+                            Where-Object { [IO.Path]::GetFileName($_.FullName) -ieq $normalizedPayloadName }
+                    )
+                    if ($leafMatches.Count -eq 1) { $payloadEntry = $leafMatches[0] }
+                }
                 if (-not $payloadEntry) { continue }
 
                 $payloadStream = $null
@@ -373,10 +393,23 @@ function Get-PackageMetadata {
                 }
 
                 $compatibleApplicationPayloadCount++
-                if (-not $result.Publisher) { $result.Publisher = $innerInfo.Publisher }
-                if ($innerInfo.Framework) { $result.Framework = $true }
-                if ($innerInfo.Dependencies.Count -gt 0) {
-                    $result.Dependencies += @($innerInfo.Dependencies)
+                $rankArchitecture = $innerInfo.Architecture
+                if ($rankArchitecture -eq 'neutral') { $rankArchitecture = $payloadArchitecture }
+                $payloadArchitectureRank = Get-ArchitectureRank -PackageArchitecture $rankArchitecture -TargetArchitecture $TargetArchitecture
+
+                if ($payloadArchitectureRank -lt $bestPayloadArchitectureRank) {
+                    $bestPayloadArchitectureRank = $payloadArchitectureRank
+                    $bestPayloadArchitecture = $rankArchitecture
+                    $result.Architecture = $rankArchitecture
+                    $result.Framework = $innerInfo.Framework
+                    $result.Dependencies = @($innerInfo.Dependencies)
+                    if ($innerInfo.Publisher) { $result.Publisher = $innerInfo.Publisher }
+                }
+                elseif ($payloadArchitectureRank -eq $bestPayloadArchitectureRank) {
+                    if ($innerInfo.Framework) { $result.Framework = $true }
+                    if ($innerInfo.Dependencies.Count -gt 0) {
+                        $result.Dependencies += @($innerInfo.Dependencies)
+                    }
                 }
             }
 
@@ -415,6 +448,15 @@ function Test-ArchitectureCompatible {
     if ([string]::IsNullOrWhiteSpace($packageArchitecture)) { $packageArchitecture = 'neutral' }
     return ($packageArchitecture.ToLowerInvariant() -in @(Get-CompatibleArchitectures -TargetArchitecture $TargetArchitecture))
 }
+function Test-DependencyArchitectureCompatible {
+    param($Package, [string]$TargetArchitecture)
+
+    $packageArchitecture = [string]$Package.Architecture
+    if ([string]::IsNullOrWhiteSpace($packageArchitecture)) { $packageArchitecture = 'neutral' }
+    $packageArchitecture = $packageArchitecture.ToLowerInvariant()
+    return ($packageArchitecture -eq $TargetArchitecture.ToLowerInvariant() -or $packageArchitecture -eq 'neutral')
+}
+
 function Resolve-RequiredDependencies {
     param(
         [Parameter(Mandatory = $true)]$MainPackage,
@@ -459,7 +501,7 @@ function Resolve-RequiredDependencies {
 
                     $installedArchitecture = [string]$_.Architecture
                     if ($installedArchitecture -and
-                        -not (Test-ArchitectureCompatible -Package ([pscustomobject]@{ Architecture = $installedArchitecture }) -TargetArchitecture $TargetArchitecture)) {
+                        -not (Test-DependencyArchitectureCompatible -Package ([pscustomobject]@{ Architecture = $installedArchitecture }) -TargetArchitecture $TargetArchitecture)) {
                         return $false
                     }
                     return $true
@@ -480,12 +522,12 @@ function Resolve-RequiredDependencies {
                     $_.Name -ieq $dependencyName -and
                     $_.Version -ge $minimumVersion -and
                     (-not $dependencyPublisher -or $_.Publisher -ieq $dependencyPublisher) -and
-                    (Test-ArchitectureCompatible -Package $_ -TargetArchitecture $TargetArchitecture)
+                    (Test-DependencyArchitectureCompatible -Package $_ -TargetArchitecture $TargetArchitecture)
                 } |
                 Sort-Object -Property @(
-                    @{ Expression = { if ($_.FileName -match '(?i)\.(appxbundle|msixbundle)$') { 1 } else { 0 } }; Descending = $true }
-                    @{ Expression = { $_.Version }; Descending = $true }
                     @{ Expression = { Get-ArchitectureRank -PackageArchitecture $_.Architecture -TargetArchitecture $TargetArchitecture }; Descending = $false }
+                    @{ Expression = { $_.Version }; Descending = $true }
+                    @{ Expression = { if ($_.FileName -match '(?i)\.(appxbundle|msixbundle)$') { 1 } else { 0 } }; Descending = $true }
                 )
         )
 
@@ -619,7 +661,9 @@ function Get-StorePackageLinks {
                 $architectureMatch = [regex]::Match($candidateName, '(?i)_(x64|x86|arm64|arm|neutral)_')
                 if ($architectureMatch.Success) {
                     $fileArchitecture = $architectureMatch.Groups[1].Value.ToLowerInvariant()
-                    if ($fileArchitecture -notin @($Architecture, 'neutral')) { continue }
+                    if ($fileArchitecture -notin @(Get-CompatibleArchitectures -TargetArchitecture $Architecture)) {
+                        continue
+                    }
                 }
 
                 $found.Add([pscustomobject]@{
@@ -666,7 +710,13 @@ function Save-StorePackages {
     foreach ($link in $Links) {
         $index++
         $safeName = [IO.Path]::GetFileName([string]$link.FileName)
-        if ([string]::IsNullOrWhiteSpace($safeName)) { continue }
+        $invalidFileNameChars = [IO.Path]::GetInvalidFileNameChars()
+        if ([string]::IsNullOrWhiteSpace($safeName) -or
+            $safeName.IndexOfAny($invalidFileNameChars) -ge 0 -or
+            $safeName -match '^(\.{1,2})$|[\. ]$') {
+            Write-Log "Skipping an unsafe package filename returned by the resolver: '$($link.FileName)'" 'WARN'
+            continue
+        }
 
         $destination = Join-Path $Directory $safeName
         if (Test-Path -LiteralPath $destination -PathType Leaf) {
@@ -857,6 +907,17 @@ function New-IntelDesktopShortcut {
     return $shortcutPath
 }
 try {
+    if ($PSVersionTable.PSVersion -lt [version]'5.1') {
+        throw 'This installer requires Windows PowerShell 5.1 or later. Launch it with the Windows PowerShell 5.1 executable.'
+    }
+
+    Import-Module Appx -ErrorAction Stop
+    foreach ($requiredCommand in @('Get-AppxPackage', 'Get-AppxPackageManifest', 'Add-AppxPackage')) {
+        if (-not (Get-Command -Name $requiredCommand -ErrorAction SilentlyContinue)) {
+            throw "Required Windows AppX command is unavailable: $requiredCommand. This Windows installation may not support MSIX/AppX deployment."
+        }
+    }
+
     New-Item -ItemType Directory -Path $DownloadDir -Force | Out-Null
     if (Test-Path -LiteralPath $LogPath) {
         Remove-Item -LiteralPath $LogPath -Force
@@ -873,6 +934,8 @@ try {
     Write-Host '============================================================' -ForegroundColor Cyan
     Write-Host ''
 
+    Write-Log "Windows version: $([Environment]::OSVersion.Version)"
+    Write-Log "PowerShell version: $($PSVersionTable.PSVersion)"
     Write-Log "Target architecture: $targetArchitecture"
     Write-Log "Download folder: $DownloadDir"
     Write-Log "Microsoft Store product: $StoreUrl"
@@ -923,8 +986,8 @@ try {
     }
 
     $mainSortProperties = @(
-        @{ Expression = { if ($_.FileName -match '(?i)\.(appxbundle|msixbundle)$') { 1 } else { 0 } }; Descending = $true }
         @{ Expression = { $_.Version }; Descending = $true }
+        @{ Expression = { if ($_.FileName -match '(?i)\.(appxbundle|msixbundle)$') { 1 } else { 0 } }; Descending = $true }
         @{ Expression = { Get-ArchitectureRank -PackageArchitecture $_.Architecture -TargetArchitecture $targetArchitecture }; Descending = $false }
     )
     $main = $mainCandidates | Sort-Object -Property $mainSortProperties | Select-Object -First 1
@@ -982,7 +1045,12 @@ try {
             Write-Log 'The main manifest declares no required PackageDependency entries.' 'INFO'
         }
 
-        $dependencyResolution = Resolve-RequiredDependencies -MainPackage $main -PackageCatalog $packageInfo -TargetArchitecture $targetArchitecture
+        $dependencyTargetArchitecture = [string]$main.Architecture
+        if ([string]::IsNullOrWhiteSpace($dependencyTargetArchitecture) -or $dependencyTargetArchitecture -eq 'neutral') {
+            $dependencyTargetArchitecture = $targetArchitecture
+        }
+        Write-Log "Framework dependency architecture: $dependencyTargetArchitecture"
+        $dependencyResolution = Resolve-RequiredDependencies -MainPackage $main -PackageCatalog $packageInfo -TargetArchitecture $dependencyTargetArchitecture
         if ($dependencyResolution.Missing.Count -gt 0) {
             Write-Log ('Missing required dependencies: ' + ($dependencyResolution.Missing -join '; ')) 'ERROR'
             throw 'One or more required framework dependencies (including transitive dependencies) could not be resolved. The main app was not installed.'
@@ -999,7 +1067,39 @@ try {
         if ($dependencyPaths.Count -gt 0) {
             $installParameters.DependencyPath = [string[]]$dependencyPaths
         }
-        Add-AppxPackage @installParameters
+        try {
+            Add-AppxPackage @installParameters
+        }
+        catch {
+            $deploymentError = $_
+            $activityText = ''
+            if ($deploymentError.Exception -and $deploymentError.Exception.PSObject.Properties['ActivityId']) {
+                $activityText = [string]$deploymentError.Exception.ActivityId
+            }
+            if ([string]::IsNullOrWhiteSpace($activityText)) {
+                $activityMatch = [regex]::Match(
+                    [string]$deploymentError.Exception.Message,
+                    '(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
+                )
+                if ($activityMatch.Success) { $activityText = $activityMatch.Groups[1].Value }
+            }
+            $activityGuid = [Guid]::Empty
+            if ([Guid]::TryParse($activityText, [ref]$activityGuid)) {
+                try {
+                    Write-Log "Collecting AppX deployment diagnostics for activity $activityGuid..." 'WARN'
+                    $deploymentLog = @(Get-AppxLog -ActivityID $activityGuid -ErrorAction Stop | Select-Object -Last 60)
+                    foreach ($deploymentEntry in $deploymentLog) {
+                        if (-not [string]::IsNullOrWhiteSpace([string]$deploymentEntry.Message)) {
+                            Write-Log "AppX deployment: $($deploymentEntry.Message)" 'WARN'
+                        }
+                    }
+                }
+                catch {
+                    Write-Log "Could not retrieve AppX deployment log: $($_.Exception.Message)" 'WARN'
+                }
+            }
+            throw
+        }
 
         for ($verifyAttempt = 0; $verifyAttempt -lt 20; $verifyAttempt++) {
             $installedPackage = Get-AppxPackage -Name $ExpectedPackageName -ErrorAction SilentlyContinue |
