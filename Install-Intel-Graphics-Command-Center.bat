@@ -1,0 +1,805 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+chcp 65001 >nul
+title Intel Graphics Command Center - Automatic Installer
+color 0B
+
+echo.
+echo  ============================================================
+echo   Intel Graphics Command Center - Automatic APPX/MSIX Installer
+echo  ============================================================
+echo.
+echo  Resolves, downloads, validates, and installs the Store packages.
+echo  Detects manifest dependencies and creates a desktop shortcut.
+echo  WinGet and Microsoft App Installer are not required.
+echo.
+
+set "SELF=%~f0"
+set "PS1=%TEMP%\IntelGCC-Installer-%RANDOM%-%RANDOM%.ps1"
+set "POWERSHELL=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if defined PROCESSOR_ARCHITEW6432 set "POWERSHELL=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+set "RESULT=90"
+
+if not exist "%POWERSHELL%" (
+    echo [ERROR] Windows PowerShell 5.1 was not found.
+    goto :cleanup
+)
+
+"%POWERSHELL%" -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $raw=[IO.File]::ReadAllText($env:SELF); $marker=([char]35)+'===POWERSHELL-SCRIPT==='; $at=$raw.IndexOf($marker,[StringComparison]::Ordinal); if($at -lt 0){exit 90}; $code=$raw.Substring($at+$marker.Length).TrimStart([char[]]@(13,10)); [IO.File]::WriteAllText($env:PS1,$code,(New-Object System.Text.UTF8Encoding($false)))"
+if errorlevel 1 (
+    echo.
+    echo [ERROR] Could not extract the embedded PowerShell installer.
+    set "RESULT=90"
+    goto :cleanup
+)
+
+if not exist "%PS1%" (
+    echo.
+    echo [ERROR] The temporary PowerShell installer was not created.
+    set "RESULT=90"
+    goto :cleanup
+)
+
+"%POWERSHELL%" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%PS1%"
+set "RESULT=%ERRORLEVEL%"
+
+goto :cleanup
+
+:cleanup
+if defined PS1 if exist "%PS1%" del /f /q "%PS1%" >nul 2>&1
+set "PS1="
+set "SELF="
+set "POWERSHELL="
+echo.
+if not "%RESULT%"=="0" (
+    echo [FAILED] Installer exited with code %RESULT%.
+) else (
+    echo [DONE] Installation and shortcut workflow completed.
+)
+echo.
+pause
+exit /b %RESULT%
+
+#===POWERSHELL-SCRIPT===
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Set-StrictMode -Version 2.0
+
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    [Net.ServicePointManager]::Expect100Continue = $false
+} catch { }
+
+$ProductId = '9PLFNLNT3G5G'
+$StoreUrl = "https://apps.microsoft.com/detail/$ProductId"
+$ResolverBaseUri = 'https://store.rg-adguard.net/'
+$ResolverApiUri = 'https://store.rg-adguard.net/api/GetFiles'
+$DownloadDir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\Intel-Graphics-Command-Center-Package'
+$LogPath = Join-Path $DownloadDir 'Install-Intel-GCC.log'
+$ExpectedPackageName = 'AppUp.IntelGraphicsExperience'
+$UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'
+
+function Write-Log {
+    param(
+        [Parameter(Mandatory = $true)][string]$Message,
+        [ValidateSet('INFO', 'OK', 'WARN', 'ERROR')][string]$Level = 'INFO'
+    )
+
+    $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    $line = "[$stamp][$Level] $Message"
+    Add-Content -LiteralPath $script:LogPath -Value $line -Encoding UTF8
+
+    $color = switch ($Level) {
+        'OK'    { 'Green' }
+        'WARN'  { 'Yellow' }
+        'ERROR' { 'Red' }
+        default { 'Gray' }
+    }
+    Write-Host $line -ForegroundColor $color
+}
+
+function Get-NativeArchitecture {
+    $architecture = $env:PROCESSOR_ARCHITEW6432
+    if ([string]::IsNullOrWhiteSpace($architecture)) {
+        $architecture = $env:PROCESSOR_ARCHITECTURE
+    }
+
+    switch -Regex ($architecture) {
+        '(?i)^ARM64$' { return 'arm64' }
+        '(?i)^AMD64$' { return 'x64' }
+        '(?i)^x86$'   { return 'x86' }
+        '(?i)^ARM$'   { return 'arm' }
+        default {
+            if ([Environment]::Is64BitOperatingSystem) { return 'x64' }
+            return 'x86'
+        }
+    }
+}
+
+function Read-ZipEntryText {
+    param(
+        [Parameter(Mandatory = $true)]$Archive,
+        [Parameter(Mandatory = $true)][string]$EntryName
+    )
+
+    $entry = $Archive.Entries |
+        Where-Object { [IO.Path]::GetFileName($_.FullName) -ieq $EntryName } |
+        Select-Object -First 1
+
+    if (-not $entry) { return $null }
+
+    $stream = $entry.Open()
+    try {
+        $reader = New-Object IO.StreamReader($stream)
+        try { return $reader.ReadToEnd() }
+        finally { $reader.Dispose() }
+    }
+    finally {
+        $stream.Dispose()
+    }
+}
+
+function Convert-ManifestXmlToInfo {
+    param([Parameter(Mandatory = $true)][string]$XmlText)
+
+    try { [xml]$xml = $XmlText }
+    catch { return $null }
+
+    $identity = $xml.SelectSingleNode("//*[local-name()='Identity']")
+    if (-not $identity) { return $null }
+
+    $name = $identity.GetAttribute('Name')
+    if ([string]::IsNullOrWhiteSpace($name)) { return $null }
+
+    $version = [version]'0.0'
+    $versionText = $identity.GetAttribute('Version')
+    if (-not [string]::IsNullOrWhiteSpace($versionText)) {
+        try { $version = [version]$versionText } catch { }
+    }
+
+    $architecture = $identity.GetAttribute('ProcessorArchitecture')
+    if ([string]::IsNullOrWhiteSpace($architecture)) {
+        $architecture = $identity.GetAttribute('Architecture')
+    }
+    if ([string]::IsNullOrWhiteSpace($architecture)) { $architecture = 'neutral' }
+
+    $frameworkNode = $xml.SelectSingleNode("//*[local-name()='Properties']/*[local-name()='Framework']")
+    $isFramework = $false
+    if ($frameworkNode -and $frameworkNode.InnerText.Trim() -ieq 'true') {
+        $isFramework = $true
+    }
+
+    $dependencies = @()
+    foreach ($node in $xml.SelectNodes("//*[local-name()='PackageDependency']")) {
+        $dependencyName = $node.GetAttribute('Name')
+        if ([string]::IsNullOrWhiteSpace($dependencyName)) { continue }
+
+        $minimumVersion = [version]'0.0'
+        $minimumText = $node.GetAttribute('MinVersion')
+        if (-not [string]::IsNullOrWhiteSpace($minimumText)) {
+            try { $minimumVersion = [version]$minimumText } catch { }
+        }
+
+        $dependencies += [pscustomobject]@{
+            Name       = $dependencyName
+            MinVersion = $minimumVersion
+        }
+    }
+
+    $dependencies = @(
+        $dependencies |
+            Group-Object Name |
+            ForEach-Object {
+                $_.Group | Sort-Object MinVersion -Descending | Select-Object -First 1
+            }
+    )
+
+    return [pscustomobject]@{
+        Name         = $name
+        Version      = $version
+        Architecture = $architecture.ToLowerInvariant()
+        Framework    = $isFramework
+        Dependencies = $dependencies
+    }
+}
+
+function Get-PackageMetadata {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$TargetArchitecture
+    )
+
+    $result = [pscustomobject]@{
+        Path         = $Path
+        FileName     = [IO.Path]::GetFileName($Path)
+        Name         = ''
+        Version      = [version]'0.0'
+        Architecture = 'neutral'
+        Framework    = $false
+        Dependencies = @()
+        ParseOK      = $false
+    }
+
+    $archive = $null
+    try {
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($Path)
+
+        # A regular APPX/MSIX package has AppxManifest.xml at the archive root.
+        $manifestText = Read-ZipEntryText -Archive $archive -EntryName 'AppxManifest.xml'
+        if ($manifestText) {
+            $info = Convert-ManifestXmlToInfo -XmlText $manifestText
+            if ($info) {
+                $result.Name = $info.Name
+                $result.Version = $info.Version
+                $result.Architecture = $info.Architecture
+                $result.Framework = $info.Framework
+                $result.Dependencies = @($info.Dependencies)
+                $result.ParseOK = $true
+            }
+        }
+        else {
+            # A bundle contains AppxBundleManifest.xml and nested APPX/MSIX files.
+            $bundleText = Read-ZipEntryText -Archive $archive -EntryName 'AppxBundleManifest.xml'
+            if ($bundleText) {
+                $bundleInfo = Convert-ManifestXmlToInfo -XmlText $bundleText
+                if ($bundleInfo) {
+                    $result.Name = $bundleInfo.Name
+                    $result.Version = $bundleInfo.Version
+                    $result.Architecture = 'neutral'
+                    $result.ParseOK = $true
+                }
+
+                [xml]$bundleXml = $bundleText
+                foreach ($packageNode in $bundleXml.SelectNodes("//*[local-name()='Package']")) {
+                    $payloadName = $packageNode.GetAttribute('FileName')
+                    if ([string]::IsNullOrWhiteSpace($payloadName)) { continue }
+
+                    $payloadArchitecture = $packageNode.GetAttribute('Architecture').ToLowerInvariant()
+                    if ($payloadArchitecture -and $payloadArchitecture -ne 'neutral' -and
+                        $payloadArchitecture -ne $TargetArchitecture) {
+                        continue
+                    }
+
+                    $resourceId = $packageNode.GetAttribute('ResourceId')
+                    if (-not [string]::IsNullOrWhiteSpace($resourceId)) { continue }
+
+                    $payloadLeaf = [IO.Path]::GetFileName($payloadName)
+                    $payloadEntry = $archive.Entries |
+                        Where-Object { [IO.Path]::GetFileName($_.FullName) -ieq $payloadLeaf } |
+                        Select-Object -First 1
+                    if (-not $payloadEntry) { continue }
+
+                    $payloadStream = $payloadEntry.Open()
+                    $memory = New-Object IO.MemoryStream
+                    $innerArchive = $null
+                    try {
+                        $payloadStream.CopyTo($memory)
+                        $memory.Position = 0
+                        $innerArchive = [System.IO.Compression.ZipArchive]::new(
+                            $memory,
+                            [System.IO.Compression.ZipArchiveMode]::Read,
+                            $true
+                        )
+
+                        $innerManifestText = Read-ZipEntryText -Archive $innerArchive -EntryName 'AppxManifest.xml'
+                        if (-not $innerManifestText) { continue }
+
+                        $innerInfo = Convert-ManifestXmlToInfo -XmlText $innerManifestText
+                        if (-not $innerInfo) { continue }
+
+                        if (-not $result.Name) { $result.Name = $innerInfo.Name }
+                        if ($result.Version -eq [version]'0.0') { $result.Version = $innerInfo.Version }
+                        if ($innerInfo.Framework) { $result.Framework = $true }
+                        if ($innerInfo.Dependencies.Count -gt 0) {
+                            $result.Dependencies += @($innerInfo.Dependencies)
+                        }
+                    }
+                    finally {
+                        if ($innerArchive) { $innerArchive.Dispose() }
+                        $payloadStream.Dispose()
+                        $memory.Dispose()
+                    }
+                }
+            }
+        }
+    }
+    catch {
+        # Damaged, non-ZIP, or unsupported files remain unselected.
+    }
+    finally {
+        if ($archive) { $archive.Dispose() }
+    }
+
+    if ($result.Dependencies.Count -gt 0) {
+        $result.Dependencies = @(
+            $result.Dependencies |
+                Group-Object Name |
+                ForEach-Object {
+                    $_.Group | Sort-Object MinVersion -Descending | Select-Object -First 1
+                }
+        )
+    }
+
+    return $result
+}
+
+function Test-ArchitectureCompatible {
+    param($Package, [string]$TargetArchitecture)
+
+    $packageArchitecture = [string]$Package.Architecture
+    return ([string]::IsNullOrWhiteSpace($packageArchitecture) -or
+        $packageArchitecture -eq 'neutral' -or
+        $packageArchitecture -eq $TargetArchitecture)
+}
+
+function Get-StorePackageLinks {
+    param(
+        [Parameter(Mandatory = $true)][string]$ProductId,
+        [Parameter(Mandatory = $true)][string]$Architecture
+    )
+
+    $headers = @{
+        Accept                      = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+        'Accept-Language'           = 'en-US,en;q=0.9'
+        Referer                     = $script:ResolverBaseUri
+        Origin                      = 'https://store.rg-adguard.net'
+        'Cache-Control'             = 'no-cache'
+        'Upgrade-Insecure-Requests' = '1'
+    }
+
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+        try {
+            Write-Log "Requesting Store package links (attempt $attempt/3)..."
+            $homeRequest = @{
+                Uri             = $script:ResolverBaseUri
+                Method          = 'Get'
+                Headers         = $headers
+                UserAgent       = $script:UserAgent
+                WebSession      = $session
+                UseBasicParsing = $true
+                TimeoutSec      = 45
+            }
+            $null = Invoke-WebRequest @homeRequest
+
+            if ($attempt -eq 2) {
+                $lookupType = 'url'
+                $lookupValue = "https://www.microsoft.com/store/productId/$ProductId"
+            }
+            else {
+                $lookupType = 'ProductId'
+                $lookupValue = $ProductId
+            }
+
+            $body = @{
+                type = $lookupType
+                url  = $lookupValue
+                ring = 'Retail'
+                lang = 'en-US'
+            }
+
+            $apiRequest = @{
+                Uri             = $script:ResolverApiUri
+                Method          = 'Post'
+                Headers         = $headers
+                UserAgent       = $script:UserAgent
+                WebSession      = $session
+                ContentType     = 'application/x-www-form-urlencoded'
+                Body            = $body
+                UseBasicParsing = $true
+                TimeoutSec      = 75
+            }
+            $response = Invoke-WebRequest @apiRequest
+
+            $html = [string]$response.Content
+            if ([string]::IsNullOrWhiteSpace($html)) {
+                throw 'The Store package resolver returned an empty response.'
+            }
+            if ($html -match '(?is)Just a moment|cf-chl-|Attention Required!|Cloudflare Ray ID') {
+                throw 'The resolver returned a Cloudflare challenge instead of package results.'
+            }
+
+            $found = New-Object System.Collections.Generic.List[object]
+            $anchorPattern = '(?is)<a\b[^>]*href\s*=\s*["''](?<url>[^"'']+)["''][^>]*>(?<text>.*?)</a>'
+
+            foreach ($match in [regex]::Matches($html, $anchorPattern)) {
+                $href = [System.Net.WebUtility]::HtmlDecode($match.Groups['url'].Value.Trim())
+                if ([string]::IsNullOrWhiteSpace($href)) { continue }
+
+                try { $absoluteUri = [uri]::new([uri]$script:ResolverBaseUri, $href) }
+                catch { continue }
+
+                # The resolver must return Microsoft's package CDN, not arbitrary download hosts.
+                if (-not $absoluteUri.DnsSafeHost.EndsWith('.delivery.mp.microsoft.com', [StringComparison]::OrdinalIgnoreCase)) {
+                    continue
+                }
+
+                $label = [System.Net.WebUtility]::HtmlDecode(
+                    ($match.Groups['text'].Value -replace '<[^>]+>', '').Trim()
+                )
+                $candidateName = $label
+                if ([string]::IsNullOrWhiteSpace($candidateName) -or
+                    $candidateName -notmatch '(?i)\.(appx|appxbundle|msix|msixbundle)$') {
+                    $candidateName = [uri]::UnescapeDataString([IO.Path]::GetFileName($absoluteUri.AbsolutePath))
+                }
+
+                $candidateName = [IO.Path]::GetFileName($candidateName)
+                if ($candidateName -match '(?i)\.(eappx|eappxbundle|emsix|emsixbundle)$') { continue }
+                if ($candidateName -notmatch '(?i)\.(appx|appxbundle|msix|msixbundle)$') { continue }
+
+                $architectureMatch = [regex]::Match($candidateName, '(?i)_(x64|x86|arm64|arm|neutral)_')
+                if ($architectureMatch.Success) {
+                    $fileArchitecture = $architectureMatch.Groups[1].Value.ToLowerInvariant()
+                    if ($fileArchitecture -notin @($Architecture, 'neutral')) { continue }
+                }
+
+                $found.Add([pscustomobject]@{
+                    Url      = $absoluteUri.AbsoluteUri
+                    FileName = $candidateName
+                })
+            }
+
+            $unique = @(
+                $found |
+                    Group-Object FileName |
+                    ForEach-Object { $_.Group | Select-Object -First 1 }
+            )
+
+            if ($unique.Count -gt 0) {
+                Write-Log "Resolver returned $($unique.Count) compatible APPX/MSIX package link(s)." 'OK'
+                return $unique
+            }
+
+            $preview = ($html -replace '\s+', ' ').Trim()
+            if ($preview.Length -gt 600) { $preview = $preview.Substring(0, 600) }
+            Write-Log "No compatible package links were parsed. Response preview: $preview" 'WARN'
+            throw 'The resolver response contained no recognizable compatible APPX/MSIX links.'
+        }
+        catch {
+            Write-Log "Package link lookup attempt $attempt failed: $($_.Exception.Message)" 'WARN'
+            if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
+        }
+    }
+
+    throw 'Unable to retrieve package links after three attempts. The resolver may be unavailable, rate-limiting requests, or changing its response.'
+}
+
+function Save-StorePackages {
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Links,
+        [Parameter(Mandatory = $true)][string]$Directory,
+        [Parameter(Mandatory = $true)][string]$Architecture
+    )
+
+    $saved = New-Object System.Collections.Generic.List[string]
+    $index = 0
+
+    foreach ($link in $Links) {
+        $index++
+        $safeName = [IO.Path]::GetFileName([string]$link.FileName)
+        if ([string]::IsNullOrWhiteSpace($safeName)) { continue }
+
+        $destination = Join-Path $Directory $safeName
+        if (Test-Path -LiteralPath $destination -PathType Leaf) {
+            try {
+                $existingMetadata = Get-PackageMetadata -Path $destination -TargetArchitecture $Architecture
+                if ($existingMetadata.ParseOK) {
+                    Write-Log "Already downloaded and manifest-validated: $safeName" 'OK'
+                    if (-not $saved.Contains($destination)) { $saved.Add($destination) }
+                    continue
+                }
+            }
+            catch { }
+        }
+
+        $partial = $destination + '.download'
+        if (Test-Path -LiteralPath $partial) {
+            Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
+        }
+
+        Write-Log "Downloading package $index/$($Links.Count): $safeName"
+        $downloaded = $false
+
+        for ($retry = 1; $retry -le 3 -and -not $downloaded; $retry++) {
+            try {
+                $downloadRequest = @{
+                    Uri             = $link.Url
+                    OutFile         = $partial
+                    UseBasicParsing = $true
+                    TimeoutSec      = 300
+                    UserAgent       = $script:UserAgent
+                    Headers         = @{ Accept = '*/*' }
+                }
+                Invoke-WebRequest @downloadRequest
+
+                if (-not (Test-Path -LiteralPath $partial -PathType Leaf) -or
+                    (Get-Item -LiteralPath $partial).Length -le 4096) {
+                    throw 'The downloaded file was empty or unexpectedly small.'
+                }
+
+                $metadata = Get-PackageMetadata -Path $partial -TargetArchitecture $Architecture
+                if (-not $metadata.ParseOK) {
+                    throw 'The download did not contain a readable APPX/MSIX package manifest.'
+                }
+
+                Move-Item -LiteralPath $partial -Destination $destination -Force
+                $downloaded = $true
+            }
+            catch {
+                Write-Log "Download attempt $retry failed for $($safeName): $($_.Exception.Message)" 'WARN'
+                if (Test-Path -LiteralPath $partial) {
+                    Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
+                }
+                if ($retry -lt 3) { Start-Sleep -Seconds (2 * $retry) }
+            }
+        }
+
+        if ($downloaded) {
+            $length = (Get-Item -LiteralPath $destination).Length
+            Write-Log "Downloaded and manifest-validated $safeName ($([Math]::Round($length / 1MB, 2)) MB)." 'OK'
+            if (-not $saved.Contains($destination)) { $saved.Add($destination) }
+        }
+        else {
+            Write-Log "Could not obtain a valid package: $safeName" 'WARN'
+        }
+    }
+
+    return $saved.ToArray()
+}
+
+function New-IntelDesktopShortcut {
+    param([Parameter(Mandatory = $true)]$Package)
+
+    $manifest = Get-AppxPackageManifest -Package $Package -ErrorAction Stop
+    $applicationNodes = $manifest.SelectNodes("//*[local-name()='Applications']/*[local-name()='Application']")
+    if (-not $applicationNodes -or $applicationNodes.Count -eq 0) {
+        throw 'The installed package manifest does not declare a launchable application.'
+    }
+
+    $selectedApplication = $null
+    foreach ($applicationNode in $applicationNodes) {
+        $applicationId = $applicationNode.GetAttribute('Id')
+        $appListEntry = $applicationNode.GetAttribute('AppListEntry')
+        if ([string]::IsNullOrWhiteSpace($applicationId)) { continue }
+        if ($appListEntry -ieq 'none') { continue }
+        $selectedApplication = $applicationNode
+        break
+    }
+
+    if (-not $selectedApplication) {
+        throw 'No Start-menu-visible application entry was found in the installed package.'
+    }
+
+    $applicationId = $selectedApplication.GetAttribute('Id')
+    $appUserModelId = "$($Package.PackageFamilyName)!$applicationId"
+    $desktopDirectory = [Environment]::GetFolderPath('DesktopDirectory')
+    if ([string]::IsNullOrWhiteSpace($desktopDirectory)) {
+        $desktopDirectory = [Environment]::GetFolderPath('Desktop')
+    }
+    if ([string]::IsNullOrWhiteSpace($desktopDirectory) -or
+        -not (Test-Path -LiteralPath $desktopDirectory -PathType Container)) {
+        throw 'The current user desktop folder could not be resolved.'
+    }
+
+    $shortcutPath = Join-Path $desktopDirectory 'Intel Graphics Command Center.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($shortcutPath)
+    $shortcut.TargetPath = Join-Path $env:SystemRoot 'explorer.exe'
+    $shortcut.Arguments = "shell:AppsFolder\$appUserModelId"
+    $shortcut.WorkingDirectory = $env:SystemRoot
+    $shortcut.Description = 'Open Intel Graphics Command Center'
+
+    # Prefer the app's own 44-pixel visual asset when it exists in the package install directory.
+    $visualElements = $selectedApplication.SelectSingleNode("*[local-name()='VisualElements']")
+    if ($visualElements) {
+        $logoName = $visualElements.GetAttribute('Square44x44Logo')
+        if (-not [string]::IsNullOrWhiteSpace($logoName)) {
+            $logoPath = Join-Path $Package.InstallLocation $logoName
+            if (Test-Path -LiteralPath $logoPath -PathType Leaf) {
+                $shortcut.IconLocation = "$logoPath,0"
+            }
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($shortcut.IconLocation)) {
+        $shortcut.IconLocation = "$env:SystemRoot\System32\imageres.dll,2"
+    }
+
+    $shortcut.Save()
+    if (-not (Test-Path -LiteralPath $shortcutPath -PathType Leaf)) {
+        throw 'The desktop shortcut could not be created.'
+    }
+
+    return $shortcutPath
+}
+
+try {
+    New-Item -ItemType Directory -Path $DownloadDir -Force | Out-Null
+    if (Test-Path -LiteralPath $LogPath) {
+        Remove-Item -LiteralPath $LogPath -Force
+    }
+
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+    $targetArchitecture = Get-NativeArchitecture
+
+    Write-Host ''
+    Write-Host '============================================================' -ForegroundColor Cyan
+    Write-Host ' Intel Graphics Command Center - Automatic Installer' -ForegroundColor Cyan
+    Write-Host '============================================================' -ForegroundColor Cyan
+    Write-Host ''
+
+    Write-Log "Target architecture: $targetArchitecture"
+    Write-Log "Download folder: $DownloadDir"
+    Write-Log "Microsoft Store product: $StoreUrl"
+    Write-Log 'WinGet and Microsoft App Installer are not used.'
+
+    $currentlyInstalled = @(Get-AppxPackage -Name $ExpectedPackageName -ErrorAction SilentlyContinue)
+    if ($currentlyInstalled.Count -gt 0) {
+        Write-Log "Intel Graphics Command Center is already installed (version $($currentlyInstalled[0].Version)); checking for the current Store package." 'INFO'
+    }
+
+    Write-Log "Resolving Microsoft Store product $ProductId..."
+    $storeLinks = @(Get-StorePackageLinks -ProductId $ProductId -Architecture $targetArchitecture)
+    if ($storeLinks.Count -eq 0) {
+        throw 'The package resolver did not return any compatible package links.'
+    }
+
+    Write-Host ''
+    Write-Log "Downloading and validating $($storeLinks.Count) compatible package(s)..."
+    $savedFiles = @(Save-StorePackages -Links $storeLinks -Directory $DownloadDir -Architecture $targetArchitecture)
+    if ($savedFiles.Count -eq 0) {
+        throw 'No package downloads passed manifest validation.'
+    }
+
+    Write-Log "Analyzing $($savedFiles.Count) validated package file(s)..." 'OK'
+    $packageInfo = @()
+
+    foreach ($packagePath in $savedFiles) {
+        $info = Get-PackageMetadata -Path $packagePath -TargetArchitecture $targetArchitecture
+        if (-not $info.ParseOK) {
+            Write-Log "Skipping unreadable package manifest: $([IO.Path]::GetFileName($packagePath))" 'WARN'
+            continue
+        }
+        if (-not (Test-ArchitectureCompatible -Package $info -TargetArchitecture $targetArchitecture)) {
+            Write-Log "Skipping incompatible package: $($info.FileName) [$($info.Architecture)]" 'WARN'
+            continue
+        }
+
+        $packageInfo += $info
+        $kind = if ($info.Framework) { 'framework' } else { 'application/package' }
+        Write-Log "Detected $kind package: $($info.Name) $($info.Version) [$($info.Architecture)]"
+    }
+
+    $mainCandidates = @($packageInfo | Where-Object {
+        $_.Name -ieq $ExpectedPackageName
+    })
+    if ($mainCandidates.Count -eq 0) {
+        throw 'The Intel Graphics Command Center application bundle was not found among the validated downloads.'
+    }
+
+    $mainSortProperties = @(
+        @{ Expression = { if ($_.FileName -match '(?i)\.(appxbundle|msixbundle)$') { 1 } else { 0 } }; Descending = $true }
+        @{ Expression = { $_.Version }; Descending = $true }
+    )
+    $main = $mainCandidates | Sort-Object -Property $mainSortProperties | Select-Object -First 1
+
+    Write-Host ''
+    Write-Log "Main application package: $($main.Name) $($main.Version)"
+
+    $installedPackage = $currentlyInstalled |
+        Sort-Object Version -Descending |
+        Select-Object -First 1
+    $skipInstall = $false
+
+    if ($installedPackage -and ([version]$installedPackage.Version -ge [version]$main.Version)) {
+        $skipInstall = $true
+        Write-Log "Installed version $($installedPackage.Version) is equal to or newer than the downloaded version $($main.Version). Skipping a downgrade/reinstall." 'OK'
+    }
+
+    if (-not $skipInstall) {
+        $requiredDependencies = @($main.Dependencies)
+        if ($requiredDependencies.Count -eq 0) {
+            Write-Log 'The main manifest did not declare PackageDependency entries. Installation will be attempted without adding unrelated frameworks.' 'WARN'
+        }
+
+        $dependencyPaths = New-Object System.Collections.Generic.List[string]
+        $missingDependencies = New-Object System.Collections.Generic.List[string]
+
+        foreach ($dependency in $requiredDependencies) {
+            $installedDependency = @(
+                Get-AppxPackage -Name $dependency.Name -ErrorAction SilentlyContinue |
+                    Where-Object {
+                        try { [version]$_.Version -ge [version]$dependency.MinVersion }
+                        catch { $false }
+                    }
+            )
+
+            if ($installedDependency.Count -gt 0) {
+                Write-Log "Dependency already installed: $($dependency.Name) $($installedDependency[0].Version)" 'OK'
+                continue
+            }
+
+            $matchingPackages = @(
+                $packageInfo |
+                    Where-Object {
+                        $_.Framework -and
+                        $_.Name -ieq $dependency.Name -and
+                        $_.Version -ge [version]$dependency.MinVersion
+                    } |
+                    Sort-Object Version -Descending
+            )
+
+            if ($matchingPackages.Count -eq 0) {
+                $missingDependencies.Add("$($dependency.Name) (minimum $($dependency.MinVersion))")
+                continue
+            }
+
+            $selectedDependency = $matchingPackages[0]
+            if (-not $dependencyPaths.Contains($selectedDependency.Path)) {
+                $dependencyPaths.Add($selectedDependency.Path)
+            }
+            Write-Log "Selected dependency: $($selectedDependency.Name) $($selectedDependency.Version)" 'OK'
+        }
+
+        if ($missingDependencies.Count -gt 0) {
+            Write-Log ('Missing required dependencies: ' + ($missingDependencies -join '; ')) 'ERROR'
+            throw 'One or more manifest-required framework dependencies are missing. The main application was not installed.'
+        }
+
+        Write-Log "Dependency package files selected: $($dependencyPaths.Count)"
+        Write-Log 'Installing the application with its manifest-matched dependencies...'
+
+        $installParameters = @{
+            Path        = $main.Path
+            ErrorAction = 'Stop'
+        }
+        if ($dependencyPaths.Count -gt 0) {
+            $installParameters.DependencyPath = [string[]]$dependencyPaths.ToArray()
+        }
+        Add-AppxPackage @installParameters
+
+        for ($verifyAttempt = 0; $verifyAttempt -lt 15; $verifyAttempt++) {
+            $installedPackage = Get-AppxPackage -Name $ExpectedPackageName -ErrorAction SilentlyContinue |
+                Sort-Object Version -Descending |
+                Select-Object -First 1
+            if ($installedPackage) { break }
+            Start-Sleep -Seconds 1
+        }
+    }
+
+    if (-not $installedPackage) {
+        throw 'Windows did not report the Intel Graphics Command Center package as installed after the install workflow.'
+    }
+    if (-not $skipInstall -and ([version]$installedPackage.Version -lt [version]$main.Version)) {
+        throw "Windows reports version $($installedPackage.Version), which is older than the requested package version $($main.Version)."
+    }
+
+    Write-Log "Installation state verified. Installed version: $($installedPackage.Version)" 'OK'
+
+    # Shortcut creation intentionally occurs only after Windows confirms installation.
+    $desktopShortcut = New-IntelDesktopShortcut -Package $installedPackage
+    Write-Log "Desktop shortcut created: $desktopShortcut" 'OK'
+
+    Write-Host ''
+    Write-Host '[SUCCESS] Intel Graphics Command Center is installed.' -ForegroundColor Green
+    Write-Host "Desktop shortcut: $desktopShortcut" -ForegroundColor Cyan
+    Write-Host "Downloaded packages: $DownloadDir" -ForegroundColor Cyan
+    Write-Host "Installation log: $LogPath" -ForegroundColor Gray
+    exit 0
+}
+catch {
+    $failureMessage = $_.Exception.Message
+    try { Write-Log $failureMessage 'ERROR' }
+    catch { Write-Host "[ERROR] $failureMessage" -ForegroundColor Red }
+
+    Write-Host ''
+    Write-Host 'Downloaded package files have been retained for inspection.' -ForegroundColor Yellow
+    Write-Host "Package folder: $DownloadDir" -ForegroundColor Gray
+    Write-Host "Log: $LogPath" -ForegroundColor Gray
+    Write-Host 'Intel installation guidance:' -ForegroundColor Gray
+    Write-Host 'https://www.intel.com/content/www/us/en/support/articles/000055840/graphics/processor-graphics.html' -ForegroundColor Gray
+    Write-Host "Microsoft Store listing: $StoreUrl" -ForegroundColor Gray
+    exit 1
+}
