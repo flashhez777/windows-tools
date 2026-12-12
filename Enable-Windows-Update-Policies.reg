@@ -26,7 +26,10 @@ Windows Registry Editor Version 5.00
 "ProductVersion"=-
 "ManagePreviewBuildsPolicyValue"=dword:00000002
 "BranchReadinessLevel"=dword:00000080
-"AllowOptionalContent"=dword:00000001
+"SetPolicyDrivenUpdateSourceForQualityUpdates"=dword:00000000
+"SetPolicyDrivenUpdateSourceForFeatureUpdates"=dword:00000000
+"SetPolicyDrivenUpdateSourceForDriverUpdates"=dword:00000000
+"SetPolicyDrivenUpdateSourceForOtherUpdates"=dword:00000000
 
 [HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU]
 "UseUpdateClassPolicySource"=dword:00000001
@@ -36,10 +39,6 @@ Windows Registry Editor Version 5.00
 "ScheduledInstallTime"=dword:00000003
 "NoAutoRebootWithLoggedOnUsers"=dword:00000001
 "AllowMUUpdateService"=dword:00000001
-"SetPolicyDrivenUpdateSourceForQualityUpdates"=dword:00000000
-"SetPolicyDrivenUpdateSourceForFeatureUpdates"=dword:00000000
-"SetPolicyDrivenUpdateSourceForDriverUpdates"=dword:00000000
-"SetPolicyDrivenUpdateSourceForOtherUpdates"=dword:00000000
 
 [HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\DataCollection]
 "AllowTelemetry"=dword:00000003
