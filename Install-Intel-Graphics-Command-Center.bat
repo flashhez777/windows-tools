@@ -9,8 +9,8 @@ echo  ============================================================
 echo   Intel Graphics Command Center - Automatic APPX/MSIX Installer
 echo  ============================================================
 echo.
-echo  Resolves, downloads, validates, and installs the Store packages.
-echo  Detects manifest dependencies and creates a desktop shortcut.
+echo  Downloads only APPX/MSIX packages and installs them.
+echo  Validates package manifests and required dependencies.
 echo  WinGet and Microsoft App Installer are not required.
 echo.
 
@@ -58,11 +58,11 @@ if not "%RESULT%"=="0" (
     if "%RESULT%"=="20" echo [DETAIL] Microsoft Store package-link resolution failed. See the request diagnostics above and installer log.
     if "%RESULT%"=="30" echo [DETAIL] Store package download or package validation failed.
     if "%RESULT%"=="40" echo [DETAIL] AppX dependency resolution or package deployment failed.
-    if "%RESULT%"=="50" echo [DETAIL] Installed package or IGCC.exe verification / shortcut creation failed.
+    if "%RESULT%"=="50" echo [DETAIL] Installed APPX/MSIX package verification failed.
     if "%RESULT%"=="90" echo [DETAIL] Embedded PowerShell extraction or launcher setup failed.
     if "%RESULT%"=="91" echo [DETAIL] PowerShell failed before the installer error handler assigned a code; inspect parser or startup diagnostics above.
 ) else (
-    echo [DONE] Installation and shortcut workflow completed.
+    echo [DONE] APPX/MSIX package installation completed.
 )
 echo.
 pause
@@ -860,6 +860,13 @@ function Save-StorePackages {
             continue
         }
 
+        # Hard allowlist: this installer downloads only Windows package files.
+        # Never save EXE, MSI, scripts, archives, HTML pages, or arbitrary payloads.
+        if ($safeName -notmatch '(?i)\.(appx|appxbundle|msix|msixbundle)$') {
+            Write-Log "Skipping a non-APPX/MSIX download: $safeName" 'WARN'
+            continue
+        }
+
         $destination = Join-Path $Directory $safeName
         if (Test-Path -LiteralPath $destination -PathType Leaf) {
             try {
@@ -931,123 +938,6 @@ function Save-StorePackages {
     return $saved.ToArray()
 }
 
-function Get-IntelExecutablePath {
-    param([Parameter(Mandatory = $true)]$Package)
-
-    if ([string]::IsNullOrWhiteSpace([string]$Package.InstallLocation) -or
-        -not (Test-Path -LiteralPath $Package.InstallLocation -PathType Container)) {
-        return $null
-    }
-
-    $manifest = Get-AppxPackageManifest -Package $Package.PackageFullName -ErrorAction Stop
-    $applicationNodes = $manifest.SelectNodes("//*[local-name()='Applications']/*[local-name()='Application']")
-    if (-not $applicationNodes -or $applicationNodes.Count -eq 0) { return $null }
-
-    $installRoot = [IO.Path]::GetFullPath($Package.InstallLocation)
-    $installPrefix = $installRoot.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)) + [IO.Path]::DirectorySeparatorChar
-
-    foreach ($applicationNode in $applicationNodes) {
-        $applicationId = $applicationNode.GetAttribute('Id')
-        $appListEntry = $applicationNode.GetAttribute('AppListEntry')
-        if ([string]::IsNullOrWhiteSpace($applicationId) -or $appListEntry -ieq 'none') { continue }
-
-        $manifestExecutable = $applicationNode.GetAttribute('Executable')
-        if (-not [string]::IsNullOrWhiteSpace($manifestExecutable)) {
-            try {
-                $candidatePath = [IO.Path]::GetFullPath((Join-Path $installRoot $manifestExecutable))
-                $isInsidePackage = $candidatePath.StartsWith($installPrefix, [StringComparison]::OrdinalIgnoreCase)
-                if ($isInsidePackage -and [IO.Path]::GetFileName($candidatePath) -ieq 'IGCC.exe' -and
-                    (Test-Path -LiteralPath $candidatePath -PathType Leaf)) {
-                    return $candidatePath
-                }
-            }
-            catch { }
-        }
-    }
-
-    $rootExecutable = Join-Path $installRoot 'IGCC.exe'
-    if (Test-Path -LiteralPath $rootExecutable -PathType Leaf) { return $rootExecutable }
-
-    $discoveredExecutable = Get-ChildItem -LiteralPath $installRoot -Filter 'IGCC.exe' -File -Recurse -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if ($discoveredExecutable) { return $discoveredExecutable.FullName }
-    return $null
-}
-
-function New-IntelDesktopShortcut {
-    param([Parameter(Mandatory = $true)]$Package)
-
-    $manifest = Get-AppxPackageManifest -Package $Package.PackageFullName -ErrorAction Stop
-    $applicationNodes = $manifest.SelectNodes("//*[local-name()='Applications']/*[local-name()='Application']")
-    if (-not $applicationNodes -or $applicationNodes.Count -eq 0) {
-        throw 'The installed package manifest does not declare a launchable application.'
-    }
-
-    $selectedApplication = $null
-    foreach ($applicationNode in $applicationNodes) {
-        $applicationId = $applicationNode.GetAttribute('Id')
-        $appListEntry = $applicationNode.GetAttribute('AppListEntry')
-        if ([string]::IsNullOrWhiteSpace($applicationId) -or $appListEntry -ieq 'none') { continue }
-        $selectedApplication = $applicationNode
-        break
-    }
-    if (-not $selectedApplication) {
-        throw 'No Start-menu-visible application entry was found in the installed package.'
-    }
-
-    $executablePath = Get-IntelExecutablePath -Package $Package
-    if ([string]::IsNullOrWhiteSpace($executablePath) -or
-        -not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
-        throw "Could not locate IGCC.exe inside the installed package: $($Package.InstallLocation)"
-    }
-
-    $desktopDirectory = [Environment]::GetFolderPath('DesktopDirectory')
-    if ([string]::IsNullOrWhiteSpace($desktopDirectory)) {
-        $desktopDirectory = [Environment]::GetFolderPath('Desktop')
-    }
-    if ([string]::IsNullOrWhiteSpace($desktopDirectory) -or
-        -not (Test-Path -LiteralPath $desktopDirectory -PathType Container)) {
-        throw 'The current user desktop folder could not be resolved.'
-    }
-
-    $shortcutPath = Join-Path $desktopDirectory 'Intel Graphics Command Center.lnk'
-    $shell = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = $executablePath
-    $shortcut.Arguments = ''
-    $shortcut.WorkingDirectory = Split-Path -LiteralPath $executablePath -Parent
-    $shortcut.Description = 'Open Intel Graphics Command Center (IGCC.exe)'
-
-    # Shell links accept .ico, EXE, and DLL icon resources. Store logo assets
-    # are commonly PNG files, so do not incorrectly assign a PNG as an icon.
-    $iconAssigned = $false
-    $visualElements = $selectedApplication.SelectSingleNode("*[local-name()='VisualElements']")
-    if ($visualElements) {
-        $logoName = $visualElements.GetAttribute('Square44x44Logo')
-        if (-not [string]::IsNullOrWhiteSpace($logoName)) {
-            $logoPath = Join-Path $Package.InstallLocation $logoName
-            if ([IO.Path]::GetExtension($logoPath) -ieq '.ico' -and
-                (Test-Path -LiteralPath $logoPath -PathType Leaf)) {
-                $shortcut.IconLocation = "$logoPath,0"
-                $iconAssigned = $true
-            }
-        }
-    }
-    if (-not $iconAssigned) { $shortcut.IconLocation = "$executablePath,0" }
-
-    $shortcut.Save()
-    if (-not (Test-Path -LiteralPath $shortcutPath -PathType Leaf)) {
-        throw 'The desktop shortcut could not be created.'
-    }
-
-    # Read the saved .lnk back to prove the target is IGCC.exe itself.
-    $savedShortcut = $shell.CreateShortcut($shortcutPath)
-    if ([IO.Path]::GetFullPath($savedShortcut.TargetPath) -ine [IO.Path]::GetFullPath($executablePath)) {
-        throw 'The desktop shortcut was saved with an unexpected target path.'
-    }
-
-    return $shortcutPath
-}
 try {
     if ($PSVersionTable.PSVersion -lt [version]'5.1') {
         throw 'This installer requires Windows PowerShell 5.1 or later. Launch it with the Windows PowerShell 5.1 executable.'
@@ -1083,33 +973,32 @@ try {
     Write-Log "Microsoft Store product: $StoreUrl"
     Write-Log 'WinGet and Microsoft App Installer are not used.'
 
-    $currentlyInstalled = @(Get-AppxPackage -Name $ExpectedPackageName -ErrorAction SilentlyContinue)
-    if ($currentlyInstalled.Count -gt 0) {
-        Write-Log "Intel Graphics Command Center is already installed (version $($currentlyInstalled[0].Version)); checking for the current Store package." 'INFO'
-    }
-
     $script:InstallerExitCode = 20
     Write-Log "Resolving Microsoft Store product $ProductId..."
     $storeLinks = @(Get-StorePackageLinks -ProductId $ProductId -Architecture $targetArchitecture)
     if ($storeLinks.Count -eq 0) {
-        throw 'The package resolver did not return any compatible package links.'
+        throw 'The package resolver did not return any compatible APPX/MSIX links.'
     }
 
     $script:InstallerExitCode = 30
     Write-Host ''
-    Write-Log "Downloading and validating $($storeLinks.Count) compatible package(s)..."
+    Write-Log "Downloading only APPX/MSIX packages: $($storeLinks.Count) compatible link(s)..."
     $savedFiles = @(Save-StorePackages -Links $storeLinks -Directory $DownloadDir -Architecture $targetArchitecture)
     if ($savedFiles.Count -eq 0) {
-        throw 'No package downloads passed manifest validation.'
+        throw 'No valid APPX/MSIX packages were downloaded. No other file types are accepted.'
     }
 
-    Write-Log "Analyzing $($savedFiles.Count) validated package file(s)..." 'OK'
+    Write-Log "Validated $($savedFiles.Count) APPX/MSIX package file(s)." 'OK'
     $packageInfo = @()
-
     foreach ($packagePath in $savedFiles) {
+        $extension = [IO.Path]::GetExtension($packagePath)
+        if ($extension -notmatch '(?i)^\.(appx|appxbundle|msix|msixbundle)$') {
+            throw "Safety check rejected a non-APPX/MSIX file: $packagePath"
+        }
+
         $info = Get-PackageMetadata -Path $packagePath -TargetArchitecture $targetArchitecture
         if (-not $info.ParseOK) {
-            Write-Log "Skipping unreadable package manifest: $([IO.Path]::GetFileName($packagePath)) ($($info.ParseError))" 'WARN'
+            Write-Log "Skipping invalid package: $([IO.Path]::GetFileName($packagePath)) ($($info.ParseError))" 'WARN'
             continue
         }
         if (-not (Test-ArchitectureCompatible -Package $info -TargetArchitecture $targetArchitecture)) {
@@ -1118,15 +1007,14 @@ try {
         }
 
         $packageInfo += $info
-        $kind = if ($info.Framework) { 'framework' } else { 'application/package' }
-        Write-Log "Detected $kind package: $($info.Name) $($info.Version) [$($info.Architecture)]"
+        Write-Log "Validated package: $($info.Name) $($info.Version) [$($info.Architecture)]"
     }
 
     $mainCandidates = @($packageInfo | Where-Object {
         $_.Name -ieq $ExpectedPackageName
     })
     if ($mainCandidates.Count -eq 0) {
-        throw 'The Intel Graphics Command Center application bundle was not found among the validated downloads.'
+        throw 'No valid Intel Graphics Command Center APPX/MSIX package was found in the downloads.'
     }
 
     $mainSortProperties = @(
@@ -1135,150 +1023,94 @@ try {
         @{ Expression = { Get-ArchitectureRank -PackageArchitecture $_.Architecture -TargetArchitecture $targetArchitecture }; Descending = $false }
     )
     $main = $mainCandidates | Sort-Object -Property $mainSortProperties | Select-Object -First 1
+    Write-Log "Selected application package: $($main.Name) $($main.Version) [$($main.Architecture)]" 'OK'
 
-    Write-Host ''
-    Write-Log "Main application package: $($main.Name) $($main.Version)"
+    $script:InstallerExitCode = 40
+    $dependencyTargetArchitecture = [string]$main.Architecture
+    if ([string]::IsNullOrWhiteSpace($dependencyTargetArchitecture) -or $dependencyTargetArchitecture -eq 'neutral') {
+        $dependencyTargetArchitecture = $targetArchitecture
+    }
 
-    $installedPackage = $currentlyInstalled |
-        Sort-Object Version -Descending |
-        Select-Object -First 1
-    $skipInstall = $false
+    $dependencyResolution = Resolve-RequiredDependencies `
+        -MainPackage $main `
+        -PackageCatalog $packageInfo `
+        -TargetArchitecture $dependencyTargetArchitecture
+    if ($dependencyResolution.Missing.Count -gt 0) {
+        Write-Log ('Missing required dependencies: ' + ($dependencyResolution.Missing -join '; ')) 'ERROR'
+        throw 'Required APPX/MSIX framework dependencies are missing. The application was not installed.'
+    }
 
-    if ($installedPackage -and ([version]$installedPackage.Version -ge [version]$main.Version)) {
-        $existingExecutable = $null
-        try { $existingExecutable = Get-IntelExecutablePath -Package $installedPackage }
-        catch { Write-Log "Could not inspect the installed app manifest: $($_.Exception.Message)" 'WARN' }
-
-        if ($existingExecutable -and (Test-Path -LiteralPath $existingExecutable -PathType Leaf)) {
-            $skipInstall = $true
-            Write-Log "Installed version $($installedPackage.Version) is equal to or newer than downloaded version $($main.Version); IGCC.exe exists. Skipping reinstall/downgrade." 'OK'
-        }
-        else {
-            Write-Log 'The installed package is missing IGCC.exe or its package registration is damaged. Attempting to re-register the existing package without downgrading it.' 'WARN'
-            $existingManifestPath = Join-Path $installedPackage.InstallLocation 'AppxManifest.xml'
-            if (Test-Path -LiteralPath $existingManifestPath -PathType Leaf) {
-                try {
-                    Add-AppxPackage -Path $existingManifestPath -Register -DisableDevelopmentMode -ErrorAction Stop
-                    Start-Sleep -Seconds 2
-                    $installedPackage = Get-AppxPackage -Name $ExpectedPackageName -ErrorAction SilentlyContinue |
-                        Sort-Object Version -Descending |
-                        Select-Object -First 1
-                    if ($installedPackage) {
-                        $existingExecutable = Get-IntelExecutablePath -Package $installedPackage
-                        if ($existingExecutable -and (Test-Path -LiteralPath $existingExecutable -PathType Leaf)) {
-                            $skipInstall = $true
-                            Write-Log 'Existing package registration was repaired successfully.' 'OK'
-                        }
-                    }
-                }
-                catch {
-                    Write-Log "Re-registration attempt failed: $($_.Exception.Message)" 'WARN'
-                }
-            }
-
-            if (-not $skipInstall -and $installedPackage -and
-                ([version]$installedPackage.Version -gt [version]$main.Version)) {
-                throw 'A newer Intel Graphics Command Center version is installed, but IGCC.exe is missing. The downloaded Store package is older, so the installer will not downgrade it. Use Settings > Apps > Intel Graphics Command Center > Advanced options > Repair, then rerun this installer.'
-            }
+    $dependencyPaths = @($dependencyResolution.Paths)
+    foreach ($dependencyPath in $dependencyPaths) {
+        $dependencyExtension = [IO.Path]::GetExtension($dependencyPath)
+        if ($dependencyExtension -notmatch '(?i)^\.(appx|appxbundle|msix|msixbundle)$') {
+            throw "Safety check rejected a non-APPX/MSIX dependency: $dependencyPath"
         }
     }
 
-    if (-not $skipInstall) {
-        $script:InstallerExitCode = 40
-        $requiredDependencies = @($main.Dependencies)
-        if ($requiredDependencies.Count -eq 0) {
-            Write-Log 'The main manifest declares no required PackageDependency entries.' 'INFO'
-        }
+    Write-Log "Installing APPX/MSIX application package with $($dependencyPaths.Count) required package dependency file(s)..."
+    $installParameters = @{
+        Path        = $main.Path
+        ErrorAction = 'Stop'
+    }
+    if ($dependencyPaths.Count -gt 0) {
+        $installParameters.DependencyPath = [string[]]$dependencyPaths
+    }
 
-        $dependencyTargetArchitecture = [string]$main.Architecture
-        if ([string]::IsNullOrWhiteSpace($dependencyTargetArchitecture) -or $dependencyTargetArchitecture -eq 'neutral') {
-            $dependencyTargetArchitecture = $targetArchitecture
+    try {
+        Add-AppxPackage @installParameters
+    }
+    catch {
+        $deploymentError = $_
+        $activityText = ''
+        if ($deploymentError.Exception -and $deploymentError.Exception.PSObject.Properties['ActivityId']) {
+            $activityText = [string]$deploymentError.Exception.ActivityId
         }
-        Write-Log "Framework dependency architecture: $dependencyTargetArchitecture"
-        $dependencyResolution = Resolve-RequiredDependencies -MainPackage $main -PackageCatalog $packageInfo -TargetArchitecture $dependencyTargetArchitecture
-        if ($dependencyResolution.Missing.Count -gt 0) {
-            Write-Log ('Missing required dependencies: ' + ($dependencyResolution.Missing -join '; ')) 'ERROR'
-            throw 'One or more required framework dependencies (including transitive dependencies) could not be resolved. The main app was not installed.'
+        if ([string]::IsNullOrWhiteSpace($activityText)) {
+            $activityMatch = [regex]::Match(
+                [string]$deploymentError.Exception.Message,
+                '(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
+            )
+            if ($activityMatch.Success) { $activityText = $activityMatch.Groups[1].Value }
         }
-
-        $dependencyPaths = @($dependencyResolution.Paths)
-        Write-Log "Required dependency package files selected (including transitive dependencies): $($dependencyPaths.Count)"
-        Write-Log 'Installing the application with its manifest-matched dependencies...'
-
-        $installParameters = @{
-            Path        = $main.Path
-            ErrorAction = 'Stop'
-        }
-        if ($dependencyPaths.Count -gt 0) {
-            $installParameters.DependencyPath = [string[]]$dependencyPaths
-        }
-        try {
-            Add-AppxPackage @installParameters
-        }
-        catch {
-            $deploymentError = $_
-            $activityText = ''
-            if ($deploymentError.Exception -and $deploymentError.Exception.PSObject.Properties['ActivityId']) {
-                $activityText = [string]$deploymentError.Exception.ActivityId
-            }
-            if ([string]::IsNullOrWhiteSpace($activityText)) {
-                $activityMatch = [regex]::Match(
-                    [string]$deploymentError.Exception.Message,
-                    '(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
-                )
-                if ($activityMatch.Success) { $activityText = $activityMatch.Groups[1].Value }
-            }
-            $activityGuid = [Guid]::Empty
-            if ([Guid]::TryParse($activityText, [ref]$activityGuid)) {
-                try {
-                    Write-Log "Collecting AppX deployment diagnostics for activity $activityGuid..." 'WARN'
-                    $deploymentLog = @(Get-AppxLog -ActivityID $activityGuid -ErrorAction Stop | Select-Object -Last 60)
-                    foreach ($deploymentEntry in $deploymentLog) {
-                        if (-not [string]::IsNullOrWhiteSpace([string]$deploymentEntry.Message)) {
-                            Write-Log "AppX deployment: $($deploymentEntry.Message)" 'WARN'
-                        }
+        $activityGuid = [Guid]::Empty
+        if ([Guid]::TryParse($activityText, [ref]$activityGuid)) {
+            try {
+                Write-Log "Collecting AppX deployment diagnostics for activity $activityGuid..." 'WARN'
+                $deploymentLog = @(Get-AppxLog -ActivityID $activityGuid -ErrorAction Stop | Select-Object -Last 60)
+                foreach ($deploymentEntry in $deploymentLog) {
+                    if (-not [string]::IsNullOrWhiteSpace([string]$deploymentEntry.Message)) {
+                        Write-Log "AppX deployment: $($deploymentEntry.Message)" 'WARN'
                     }
                 }
-                catch {
-                    Write-Log "Could not retrieve AppX deployment log: $($_.Exception.Message)" 'WARN'
-                }
             }
-            throw
+            catch {
+                Write-Log "Could not retrieve AppX deployment log: $($_.Exception.Message)" 'WARN'
+            }
         }
-
-        for ($verifyAttempt = 0; $verifyAttempt -lt 20; $verifyAttempt++) {
-            $installedPackage = Get-AppxPackage -Name $ExpectedPackageName -ErrorAction SilentlyContinue |
-                Sort-Object Version -Descending |
-                Select-Object -First 1
-            if ($installedPackage -and ([version]$installedPackage.Version -ge [version]$main.Version)) { break }
-            Start-Sleep -Seconds 1
-        }
+        throw
     }
+
     $script:InstallerExitCode = 50
+    $installedPackage = $null
+    for ($verifyAttempt = 0; $verifyAttempt -lt 20; $verifyAttempt++) {
+        $installedPackage = Get-AppxPackage -Name $ExpectedPackageName -ErrorAction SilentlyContinue |
+            Where-Object { [version]$_.Version -ge [version]$main.Version } |
+            Sort-Object Version -Descending |
+            Select-Object -First 1
+        if ($installedPackage) { break }
+        Start-Sleep -Seconds 1
+    }
     if (-not $installedPackage) {
-        throw 'Windows did not report the Intel Graphics Command Center package as installed after the install workflow.'
-    }
-    if (-not $skipInstall -and ([version]$installedPackage.Version -lt [version]$main.Version)) {
-        throw "Windows reports version $($installedPackage.Version), which is older than the requested package version $($main.Version)."
+        throw 'Add-AppxPackage completed, but Windows did not register the expected Intel Graphics Command Center package version.'
     }
 
-    $installedExecutable = Get-IntelExecutablePath -Package $installedPackage
-    if ([string]::IsNullOrWhiteSpace($installedExecutable) -or
-        -not (Test-Path -LiteralPath $installedExecutable -PathType Leaf)) {
-        throw 'Windows reports the app package installed, but IGCC.exe could not be verified inside its package directory.'
-    }
-
-    Write-Log "Installation state verified. Installed version: $($installedPackage.Version)" 'OK'
-    Write-Log "Verified Intel executable: $installedExecutable" 'OK'
-
-    # Shortcut creation intentionally occurs only after Windows confirms installation.
-    $desktopShortcut = New-IntelDesktopShortcut -Package $installedPackage
-    Write-Log "Desktop shortcut created: $desktopShortcut" 'OK'
-
+    Write-Log "APPX/MSIX installation verified: $($installedPackage.Name) $($installedPackage.Version)." 'OK'
+    Write-Log "Package files: $DownloadDir"
+    Write-Log "Installation log: $LogPath"
     Write-Host ''
-    Write-Host '[SUCCESS] Intel Graphics Command Center is installed.' -ForegroundColor Green
-    Write-Host "Desktop shortcut: $desktopShortcut" -ForegroundColor Cyan
-    Write-Host "Downloaded packages: $DownloadDir" -ForegroundColor Cyan
+    Write-Host '[SUCCESS] APPX/MSIX package download and installation completed.' -ForegroundColor Green
+    Write-Host "Package folder: $DownloadDir" -ForegroundColor Cyan
     Write-Host "Installation log: $LogPath" -ForegroundColor Gray
     exit 0
 }
