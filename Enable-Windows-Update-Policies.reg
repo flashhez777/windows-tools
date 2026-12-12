@@ -1,0 +1,51 @@
+Windows Registry Editor Version 5.00
+
+; FLASH Windows Update enablement policy
+; Windows 10 / Windows 11 client editions.
+; Importing this file directly does not create a backup and bypasses the
+; managed-device detection. For a guarded, backed-up installation, use the BAT launcher.
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate]
+"DoNotConnectToWindowsUpdateInternetLocations"=dword:00000000
+"DisableWindowsUpdateAccess"=dword:00000000
+"ExcludeWUDriversInQualityUpdate"=dword:00000000
+"AllowOptionalContent"=dword:00000001
+"AllowTemporaryEnterpriseFeatureControl"=dword:00000001
+"SetDisableUXWUAccess"=dword:00000000
+"SetDisablePauseUXAccess"=dword:00000000
+"DeferFeatureUpdates"=-
+"DeferFeatureUpdatesPeriodInDays"=-
+"DeferQualityUpdates"=-
+"DeferQualityUpdatesPeriodInDays"=-
+"PauseFeatureUpdates"=-
+"PauseFeatureUpdatesStartTime"=-
+"PauseQualityUpdates"=-
+"PauseQualityUpdatesStartTime"=-
+"TargetReleaseVersion"=-
+"TargetReleaseVersionInfo"=-
+"ProductVersion"=-
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU]
+"NoAutoUpdate"=dword:00000000
+"AUOptions"=dword:00000004
+"ScheduledInstallDay"=dword:00000000
+"ScheduledInstallTime"=dword:00000003
+"NoAutoRebootWithLoggedOnUsers"=dword:00000001
+"AllowMUUpdateService"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\WindowsStore]
+"AutoDownload"=dword:00000004
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings]
+"AllowMUUpdateService"=dword:00000001
+"IsContinuousInnovationOptedIn"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching]
+"SearchOrderConfig"=dword:00000001
+"DontSearchWindowsUpdate"=dword:00000000
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\Device Metadata]
+"PreventDeviceMetadataFromNetwork"=dword:00000000
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata]
+"PreventDeviceMetadataFromNetwork"=dword:00000000
