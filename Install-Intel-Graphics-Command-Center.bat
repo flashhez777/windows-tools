@@ -570,8 +570,28 @@ function New-IntelDesktopShortcut {
         throw 'No Start-menu-visible application entry was found in the installed package.'
     }
 
-    $applicationId = $selectedApplication.GetAttribute('Id')
-    $appUserModelId = "$($Package.PackageFamilyName)!$applicationId"
+    # Resolve Intel's actual executable inside its installed WindowsApps package.
+    # The desktop shortcut must target IGCC.exe directly.
+    $executablePath = Join-Path $Package.InstallLocation 'IGCC.exe'
+    if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
+        $manifestExecutable = $selectedApplication.GetAttribute('Executable')
+        if (-not [string]::IsNullOrWhiteSpace($manifestExecutable)) {
+            $candidatePath = Join-Path $Package.InstallLocation $manifestExecutable
+            if ([IO.Path]::GetFileName($candidatePath) -ieq 'IGCC.exe' -and
+                (Test-Path -LiteralPath $candidatePath -PathType Leaf)) {
+                $executablePath = $candidatePath
+            }
+        }
+    }
+    if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
+        $discoveredExecutable = Get-ChildItem -LiteralPath $Package.InstallLocation -Filter 'IGCC.exe' -File -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($discoveredExecutable) { $executablePath = $discoveredExecutable.FullName }
+    }
+    if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
+        throw "Could not locate IGCC.exe in the installed package directory: $($Package.InstallLocation)"
+    }
+
     $desktopDirectory = [Environment]::GetFolderPath('DesktopDirectory')
     if ([string]::IsNullOrWhiteSpace($desktopDirectory)) {
         $desktopDirectory = [Environment]::GetFolderPath('Desktop')
@@ -584,10 +604,10 @@ function New-IntelDesktopShortcut {
     $shortcutPath = Join-Path $desktopDirectory 'Intel Graphics Command Center.lnk'
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = Join-Path $env:SystemRoot 'explorer.exe'
-    $shortcut.Arguments = "shell:AppsFolder\$appUserModelId"
-    $shortcut.WorkingDirectory = $env:SystemRoot
-    $shortcut.Description = 'Open Intel Graphics Command Center'
+    $shortcut.TargetPath = $executablePath
+    $shortcut.Arguments = ''
+    $shortcut.WorkingDirectory = Split-Path -LiteralPath $executablePath -Parent
+    $shortcut.Description = 'Open Intel Graphics Command Center (IGCC.exe)'
 
     # Prefer the app's own 44-pixel visual asset when it exists in the package install directory.
     $visualElements = $selectedApplication.SelectSingleNode("*[local-name()='VisualElements']")
@@ -602,12 +622,18 @@ function New-IntelDesktopShortcut {
     }
 
     if ([string]::IsNullOrWhiteSpace($shortcut.IconLocation)) {
-        $shortcut.IconLocation = "$env:SystemRoot\System32\imageres.dll,2"
+        $shortcut.IconLocation = "$executablePath,0"
     }
 
     $shortcut.Save()
     if (-not (Test-Path -LiteralPath $shortcutPath -PathType Leaf)) {
         throw 'The desktop shortcut could not be created.'
+    }
+
+    # Read the saved .lnk back to verify its target is IGCC.exe itself.
+    $savedShortcut = $shell.CreateShortcut($shortcutPath)
+    if ([IO.Path]::GetFullPath($savedShortcut.TargetPath) -ine [IO.Path]::GetFullPath($executablePath)) {
+        throw 'The desktop shortcut was saved with an unexpected target path.'
     }
 
     return $shortcutPath
