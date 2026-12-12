@@ -63,6 +63,7 @@ function Save-RegistrySnapshot {
     $keys = @(
         'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate',
         'HKLM\SOFTWARE\Policies\Microsoft\WindowsStore',
+        'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection',
         'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings',
         'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching',
         'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata',
@@ -160,6 +161,16 @@ function Start-UpdateScan {
         } catch {
             Write-Log "Service $serviceName was not started: $($_.Exception.Message)"
         }
+    }
+
+    try {
+        $signInService = Get-Service -Name 'wlidsvc' -ErrorAction Stop
+        if ($signInService.Status -ne 'Running') {
+            Start-Service -Name 'wlidsvc' -ErrorAction Stop
+            Write-Log 'Started Microsoft Account Sign-in Assistant for Insider sign-in support.'
+        }
+    } catch {
+        Write-Log "Microsoft Account Sign-in Assistant could not be started: $($_.Exception.Message)"
     }
 
     try {
@@ -296,16 +307,42 @@ try {
     )) {
         New-ItemProperty -LiteralPath $wuPolicy -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
     }
-    Write-Log 'Configured Quality, Feature, Driver and Other update classes to scan Windows Update.'
+    # Windows Update's Group Policy source selector requires the gate under AU.
+    # Route all four update classes from the public Windows Update service (0 = WU, 1 = WSUS).
+    Remove-ItemProperty -LiteralPath $wuPolicy -Name 'UseUpdateClassPolicySource' -ErrorAction SilentlyContinue
+    New-ItemProperty -LiteralPath $auPolicy -Name 'UseUpdateClassPolicySource' -Value 1 -PropertyType DWord -Force | Out-Null
+    foreach ($name in @(
+        'SetPolicyDrivenUpdateSourceForQualityUpdates',
+        'SetPolicyDrivenUpdateSourceForFeatureUpdates',
+        'SetPolicyDrivenUpdateSourceForDriverUpdates',
+        'SetPolicyDrivenUpdateSourceForOtherUpdates'
+    )) {
+        New-ItemProperty -LiteralPath $wuPolicy -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
+    }
+    Write-Log 'Configured all four update classes (Quality, Feature, Driver and Other) to use the public Windows Update endpoint.'
+
+    # Legacy numeric Canary value. Microsoft transitioned Canary into the
+    # Experimental channel; the current Future Platforms track is the successor path.
+    New-ItemProperty -LiteralPath $wuPolicy -Name 'ManagePreviewBuildsPolicyValue' -Value 2 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -LiteralPath $wuPolicy -Name 'BranchReadinessLevel' -Value 128 -PropertyType DWord -Force | Out-Null
+    Write-Log 'Enabled Insider preview policy and selected the documented legacy Canary readiness value (128; successor track is Experimental).'
+
+    # Insider Preview builds require optional diagnostic data.
+    $dataCollection = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+    New-Item -Path $dataCollection -Force | Out-Null
+    New-ItemProperty -LiteralPath $dataCollection -Name 'AllowTelemetry' -Value 3 -PropertyType DWord -Force | Out-Null
+    Write-Log 'Enabled optional diagnostic data (AllowTelemetry=3), required for Insider Preview builds.'
 
     $null = Register-MicrosoftUpdate
     Start-UpdateScan
 
     Write-Log "Apply completed. Pre-change backup: $backupFolder"
     Write-Host ''
-    Write-Host '[SUCCESS] Windows Update policies have been enabled.'
+    Write-Host '[SUCCESS] Windows Update and Insider preview policies have been configured.'
     Write-Host 'A scan was requested; available updates may take time to appear.'
-    Write-Host 'No deadline-based forced-restart policy or Insider Preview enrollment was configured.'
+    Write-Host 'Complete Windows Insider enrollment, link your Microsoft account, and choose Experimental / Future Platforms in Settings.'
+    Write-Host 'Optional diagnostic data is enabled for Insider eligibility. Canary was transitioned into Experimental by Microsoft.'
+    Write-Host 'No deadline-based forced-restart policy was configured.'
     Write-Host "Backup: $backupFolder"
     exit 0
 }
