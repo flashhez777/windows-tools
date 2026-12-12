@@ -296,18 +296,9 @@ try {
     New-Item -Path $wuPolicy -Force | Out-Null
     New-Item -Path $auPolicy -Force | Out-Null
 
-    # On an unmanaged device, explicitly use public Windows Update for every update class.
+    # Use public Windows Update for all update classes.
+    # The scan-source gate must be under AU; the four category selectors belong under WindowsUpdate.
     New-ItemProperty -LiteralPath $wuPolicy -Name 'DoNotConnectToWindowsUpdateInternetLocations' -Value 0 -PropertyType DWord -Force | Out-Null
-    New-ItemProperty -LiteralPath $auPolicy -Name 'UseUpdateClassPolicySource' -Value 1 -PropertyType DWord -Force | Out-Null
-    foreach ($name in @(
-        'SetPolicyDrivenUpdateSourceForQualityUpdates',
-        'SetPolicyDrivenUpdateSourceForFeatureUpdates',
-        'SetPolicyDrivenUpdateSourceForDriverUpdates',
-        'SetPolicyDrivenUpdateSourceForOtherUpdates'
-    )) {
-        New-ItemProperty -LiteralPath $wuPolicy -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
-    }
-    # Windows Update's Group Policy source selector requires the gate under AU.
     # Route all four update classes from the public Windows Update service (0 = WU, 1 = WSUS).
     Remove-ItemProperty -LiteralPath $wuPolicy -Name 'UseUpdateClassPolicySource' -ErrorAction SilentlyContinue
     New-ItemProperty -LiteralPath $auPolicy -Name 'UseUpdateClassPolicySource' -Value 1 -PropertyType DWord -Force | Out-Null
