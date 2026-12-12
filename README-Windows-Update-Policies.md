@@ -32,6 +32,7 @@ The package removes locally configured feature/quality deferrals, pause markers,
 - If a domain join, Entra ID join, or WSUS server configuration is detected, the launcher exits without changing anything. Apply update policy changes through the organization management system on managed PCs.
 - The launcher backs up the affected registry keys under %ProgramData%\FLASH\WindowsUpdatePolicy\Backups before applying changes.
 - Restore with Restore-Windows-Update-Policies.bat and select the snapshot to restore. Restoring replaces the affected registry subtrees with the selected snapshot.
+- Standard Windows 10 22H2 support ended on October 14, 2025. This tool cannot bypass the Windows lifecycle; post-support update availability depends on qualifying Extended Security Updates enrollment or the edition's separate LTSC lifecycle.
 
 ## OEM applications and firmware
 
@@ -52,3 +53,4 @@ For rollback, run Restore-Windows-Update-Policies.bat as administrator.
 - [Manage additional Windows Update settings](https://learn.microsoft.com/windows/deployment/update/waas-wu-settings)
 - [Update Policy CSP](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-update)
 - [ApplicationManagement Policy CSP — Microsoft Store app updates](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-applicationmanagement)
+- [Windows 10 end of support](https://support.microsoft.com/windows/windows-10-support-has-ended-on-october-14-2025)
