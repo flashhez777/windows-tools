@@ -690,52 +690,109 @@ function Get-StorePackageLinks {
             $found = New-Object System.Collections.Generic.List[object]
             $anchorPattern = '(?is)<a\b(?<attributes>[^>]*)>(?<text>.*?)</a>'
             $hrefPattern = '(?is)\bhref\s*=\s*(?:"(?<double>[^"]+)"|''(?<single>[^'']+)''|(?<bare>[^\s>]+))'
+            $packageNamePattern = '(?i)[A-Za-z0-9][A-Za-z0-9._+-]*\.(?:appxbundle|msixbundle|appx|msix)\b'
+            $rowPattern = '(?is)<tr\b[^>]*>.*?</tr>'
+            $rowMatches = [regex]::Matches($html, $rowPattern)
+            $containingRows = New-Object System.Collections.Generic.List[string]
+            if ($rowMatches.Count -gt 0) {
+                foreach ($rowMatch in $rowMatches) { $containingRows.Add($rowMatch.Value) }
+            }
+            else {
+                # Some resolver layouts omit <tr> wrappers. Keep the fallback
+                # confined to one HTML document rather than joining unrelated rows.
+                $containingRows.Add($html)
+            }
 
-            foreach ($match in [regex]::Matches($html, $anchorPattern)) {
-                $hrefMatch = [regex]::Match($match.Groups['attributes'].Value, $hrefPattern)
-                if (-not $hrefMatch.Success) { continue }
-                $href = $hrefMatch.Groups['double'].Value
-                if ([string]::IsNullOrWhiteSpace($href)) { $href = $hrefMatch.Groups['single'].Value }
-                if ([string]::IsNullOrWhiteSpace($href)) { $href = $hrefMatch.Groups['bare'].Value }
-                $href = [System.Net.WebUtility]::HtmlDecode($href.Trim())
-                if ([string]::IsNullOrWhiteSpace($href)) { continue }
-
-                $absoluteUri = $null
-                if (-not [uri]::TryCreate([uri]$script:ResolverBaseUri, $href, [ref]$absoluteUri)) { continue }
-
-                # Only allow Microsoft's delivery CDN. Resolver HTML must never
-                # be able to redirect this installer to an arbitrary host.
-                if ($absoluteUri.Scheme -ine 'https' -or
-                    ($absoluteUri.DnsSafeHost -ine 'delivery.mp.microsoft.com' -and
-                     -not $absoluteUri.DnsSafeHost.EndsWith('.delivery.mp.microsoft.com', [StringComparison]::OrdinalIgnoreCase))) {
-                    continue
-                }
-
-                $label = [System.Net.WebUtility]::HtmlDecode(
-                    ($match.Groups['text'].Value -replace '<[^>]+>', '').Trim()
+            $anchorCount = 0
+            $deliveryLinkCount = 0
+            $rowPackageNameCount = 0
+            foreach ($containingRow in $containingRows) {
+                $rowAnchorMatches = [regex]::Matches($containingRow, $anchorPattern)
+                $anchorCount += $rowAnchorMatches.Count
+                $rowText = [System.Net.WebUtility]::HtmlDecode(
+                    ($containingRow -replace '(?is)<[^>]+>', ' ')
                 )
-                $candidateName = $label
-                if ([string]::IsNullOrWhiteSpace($candidateName) -or
-                    $candidateName -notmatch '(?i)\.(appx|appxbundle|msix|msixbundle)$') {
-                    $candidateName = [uri]::UnescapeDataString([IO.Path]::GetFileName($absoluteUri.AbsolutePath))
-                }
+                $rowText = ($rowText -replace '\s+', ' ').Trim()
+                $rowPackageMatches = [regex]::Matches($rowText, $packageNamePattern)
+                $rowPackageNameCount += $rowPackageMatches.Count
 
-                $candidateName = [IO.Path]::GetFileName($candidateName)
-                if ($candidateName -match '(?i)\.(eappx|eappxbundle|emsix|emsixbundle)$') { continue }
-                if ($candidateName -notmatch '(?i)\.(appx|appxbundle|msix|msixbundle)$') { continue }
+                for ($anchorIndex = 0; $anchorIndex -lt $rowAnchorMatches.Count; $anchorIndex++) {
+                    $anchorMatch = $rowAnchorMatches[$anchorIndex]
+                    $hrefMatch = [regex]::Match($anchorMatch.Groups['attributes'].Value, $hrefPattern)
+                    if (-not $hrefMatch.Success) { continue }
+                    $href = $hrefMatch.Groups['double'].Value
+                    if ([string]::IsNullOrWhiteSpace($href)) { $href = $hrefMatch.Groups['single'].Value }
+                    if ([string]::IsNullOrWhiteSpace($href)) { $href = $hrefMatch.Groups['bare'].Value }
+                    $href = [System.Net.WebUtility]::HtmlDecode($href.Trim())
+                    if ([string]::IsNullOrWhiteSpace($href)) { continue }
 
-                $architectureMatch = [regex]::Match($candidateName, '(?i)_(x64|x86|arm64|arm|neutral)_')
-                if ($architectureMatch.Success) {
-                    $fileArchitecture = $architectureMatch.Groups[1].Value.ToLowerInvariant()
-                    if ($fileArchitecture -notin @(Get-CompatibleArchitectures -TargetArchitecture $Architecture)) {
+                    $absoluteUri = $null
+                    if (-not [uri]::TryCreate([uri]$script:ResolverBaseUri, $href, [ref]$absoluteUri)) { continue }
+
+                    # Only allow Microsoft's delivery CDN. Resolver HTML must never
+                    # be able to redirect this installer to an arbitrary host.
+                    if ($absoluteUri.Scheme -ine 'https' -or
+                        ($absoluteUri.DnsSafeHost -ine 'delivery.mp.microsoft.com' -and
+                         -not $absoluteUri.DnsSafeHost.EndsWith('.delivery.mp.microsoft.com', [StringComparison]::OrdinalIgnoreCase))) {
                         continue
                     }
-                }
+                    $deliveryLinkCount++
 
-                $found.Add([pscustomobject]@{
-                    Url      = $absoluteUri.AbsoluteUri
-                    FileName = $candidateName
-                })
+                    $label = [System.Net.WebUtility]::HtmlDecode(
+                        ($anchorMatch.Groups['text'].Value -replace '(?is)<[^>]+>', ' ')
+                    ).Trim()
+                    $candidateName = ''
+                    $labelPackageMatch = [regex]::Match($label, $packageNamePattern)
+                    if ($labelPackageMatch.Success) {
+                        $candidateName = $labelPackageMatch.Value
+                    }
+                    elseif ($rowPackageMatches.Count -eq 1) {
+                        # HTTP 200 fix: the link text may be just "Download" while
+                        # the real package filename is in another cell of this row.
+                        $candidateName = $rowPackageMatches[0].Value
+                    }
+                    elseif ($rowPackageMatches.Count -eq $rowAnchorMatches.Count -and
+                        $anchorIndex -lt $rowPackageMatches.Count) {
+                        $candidateName = $rowPackageMatches[$anchorIndex].Value
+                    }
+
+                    # Some resolver versions put the filename in a query parameter
+                    # or in the URL path instead of visible row text.
+                    if ([string]::IsNullOrWhiteSpace($candidateName)) {
+                        $decodedPath = [uri]::UnescapeDataString($absoluteUri.AbsolutePath)
+                        $pathPackageMatch = [regex]::Match($decodedPath, $packageNamePattern)
+                        if ($pathPackageMatch.Success) { $candidateName = $pathPackageMatch.Value }
+                    }
+                    if ([string]::IsNullOrWhiteSpace($candidateName)) {
+                        $queryNameMatch = [regex]::Match(
+                            $absoluteUri.Query,
+                            '(?i)[?&](?:fileName|filename|name)=([^&]+)'
+                        )
+                        if ($queryNameMatch.Success) {
+                            $decodedQueryName = [uri]::UnescapeDataString($queryNameMatch.Groups[1].Value.Replace('+', ' '))
+                            $queryPackageMatch = [regex]::Match($decodedQueryName, $packageNamePattern)
+                            if ($queryPackageMatch.Success) { $candidateName = $queryPackageMatch.Value }
+                        }
+                    }
+
+                    $candidateName = [IO.Path]::GetFileName($candidateName)
+                    if ([string]::IsNullOrWhiteSpace($candidateName)) { continue }
+                    if ($candidateName -match '(?i)\.(eappx|eappxbundle|emsix|emsixbundle)$') { continue }
+                    if ($candidateName -notmatch '(?i)\.(appx|appxbundle|msix|msixbundle)$') { continue }
+
+                    $architectureMatch = [regex]::Match($candidateName, '(?i)_(x64|x86|arm64|arm|neutral)(?:_|\.|-)')
+                    if ($architectureMatch.Success) {
+                        $fileArchitecture = $architectureMatch.Groups[1].Value.ToLowerInvariant()
+                        if ($fileArchitecture -notin @(Get-CompatibleArchitectures -TargetArchitecture $Architecture)) {
+                            continue
+                        }
+                    }
+
+                    $found.Add([pscustomobject]@{
+                        Url      = $absoluteUri.AbsoluteUri
+                        FileName = $candidateName
+                    })
+                }
             }
 
             $unique = @(
@@ -751,7 +808,20 @@ function Get-StorePackageLinks {
 
             $preview = ($html -replace '\s+', ' ').Trim()
             if ($preview.Length -gt 450) { $preview = $preview.Substring(0, 450) }
-            $noLinksMessage = "The resolver returned HTTP $([int]$response.StatusCode) but no compatible Microsoft CDN APPX/MSIX links were found. Response preview: $preview"
+            $contentType = [string]$response.Headers['Content-Type']
+            $successMarkerFound = [regex]::IsMatch(
+                $html,
+                '(?is)The links were successfully received from the Microsoft Store server'
+            )
+            $successMarkerText = if ($successMarkerFound) { 'present' } else { 'missing' }
+            $titleMatch = [regex]::Match($html, '(?is)<title[^>]*>(?<title>.*?)</title>')
+            $pageTitle = ''
+            if ($titleMatch.Success) {
+                $pageTitle = [System.Net.WebUtility]::HtmlDecode(
+                    ($titleMatch.Groups['title'].Value -replace '<[^>]+>', '').Trim()
+                )
+            }
+            $noLinksMessage = "Resolver HTTP $([int]$response.StatusCode) is not a package success: Content-Type='$contentType'; result marker=$successMarkerText; rows=$($containingRows.Count); anchors=$anchorCount; Microsoft CDN links=$deliveryLinkCount; package filenames=$rowPackageNameCount; page title='$pageTitle'. No compatible APPX/MSIX link was parsed. Response preview: $preview"
             $attemptErrors.Add("Attempt $attempt ($($lookup.Label)): $noLinksMessage")
             Write-Log $noLinksMessage 'WARN'
         }
