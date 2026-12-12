@@ -53,6 +53,12 @@ set "POWERSHELL="
 echo.
 if not "%RESULT%"=="0" (
     echo [FAILED] Installer exited with code %RESULT%.
+    if "%RESULT%"=="10" echo [DETAIL] Windows PowerShell or AppX environment preflight failed.
+    if "%RESULT%"=="20" echo [DETAIL] Microsoft Store package-link resolution failed. See the request diagnostics above and installer log.
+    if "%RESULT%"=="30" echo [DETAIL] Store package download or package validation failed.
+    if "%RESULT%"=="40" echo [DETAIL] AppX dependency resolution or package deployment failed.
+    if "%RESULT%"=="50" echo [DETAIL] Installed package or IGCC.exe verification / shortcut creation failed.
+    if "%RESULT%"=="90" echo [DETAIL] Embedded PowerShell extraction or launcher setup failed.
 ) else (
     echo [DONE] Installation and shortcut workflow completed.
 )
@@ -77,7 +83,8 @@ $ResolverApiUri = 'https://store.rg-adguard.net/api/GetFiles'
 $DownloadDir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\Intel-Graphics-Command-Center-Package'
 $LogPath = Join-Path $DownloadDir 'Install-Intel-GCC.log'
 $ExpectedPackageName = 'AppUp.IntelGraphicsExperience'
-$UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'
+$UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+$script:InstallerExitCode = 10
 
 function Write-Log {
     param(
@@ -561,6 +568,43 @@ function Resolve-RequiredDependencies {
     }
 }
 
+function Get-WebRequestFailureDetails {
+    param([Parameter(Mandatory = $true)]$ErrorRecord)
+
+    $details = New-Object System.Collections.Generic.List[string]
+    $exception = $ErrorRecord.Exception
+    while ($null -ne $exception) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$exception.Message)) {
+            $details.Add($exception.Message.Trim())
+        }
+
+        if ($exception -is [System.Net.WebException] -and $null -ne $exception.Response) {
+            $webResponse = $exception.Response
+            try {
+                if ($webResponse -is [System.Net.HttpWebResponse]) {
+                    $details.Add(('HTTP {0} {1}' -f [int]$webResponse.StatusCode, $webResponse.StatusDescription))
+                }
+                $responseStream = $webResponse.GetResponseStream()
+                if ($null -ne $responseStream) {
+                    $reader = New-Object System.IO.StreamReader($responseStream)
+                    try { $responseText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                    if (-not [string]::IsNullOrWhiteSpace($responseText)) {
+                        $responseText = ($responseText -replace '\s+', ' ').Trim()
+                        if ($responseText.Length -gt 300) { $responseText = $responseText.Substring(0, 300) }
+                        $details.Add("Response: $responseText")
+                    }
+                }
+            }
+            catch { }
+        }
+
+        $exception = $exception.InnerException
+    }
+
+    if ($details.Count -eq 0) { return [string]$ErrorRecord }
+    return ($details -join ' | ')
+}
+
 function Get-StorePackageLinks {
     param(
         [Parameter(Mandatory = $true)][string]$ProductId,
@@ -573,13 +617,26 @@ function Get-StorePackageLinks {
         Referer                     = $script:ResolverBaseUri
         Origin                      = 'https://store.rg-adguard.net'
         'Cache-Control'             = 'no-cache'
+        Pragma                      = 'no-cache'
         'Upgrade-Insecure-Requests' = '1'
     }
 
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
+    # Try the direct product identifier first, then both common Store URL forms.
+    $lookupRequests = @(
+        [pscustomobject]@{ Type = 'ProductId'; Value = $ProductId; Label = 'Product ID' }
+        [pscustomobject]@{ Type = 'url'; Value = "https://www.microsoft.com/store/productId/$ProductId"; Label = 'Microsoft Store product URL' }
+        [pscustomobject]@{ Type = 'url'; Value = "https://apps.microsoft.com/detail/$ProductId"; Label = 'apps.microsoft.com URL' }
+    )
+    $attemptErrors = New-Object System.Collections.Generic.List[string]
+
+    for ($attempt = 1; $attempt -le $lookupRequests.Count; $attempt++) {
         $session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+        $lookup = $lookupRequests[$attempt - 1]
         try {
-            Write-Log "Requesting Store package links (attempt $attempt/3)..."
+            Write-Log "Requesting Store package links (attempt $attempt/$($lookupRequests.Count), $($lookup.Label))..."
+
+            # Seed the resolver session first. Its anti-bot layer may require the
+            # initial page cookie before accepting the form POST.
             $homeRequest = @{
                 Uri             = $script:ResolverBaseUri
                 Method          = 'Get'
@@ -588,57 +645,64 @@ function Get-StorePackageLinks {
                 WebSession      = $session
                 UseBasicParsing = $true
                 TimeoutSec      = 45
+                MaximumRedirection = 5
+                ErrorAction     = 'Stop'
             }
-            $null = Invoke-WebRequest @homeRequest
-
-            if ($attempt -eq 2) {
-                $lookupType = 'url'
-                $lookupValue = "https://www.microsoft.com/store/productId/$ProductId"
-            }
-            else {
-                $lookupType = 'ProductId'
-                $lookupValue = $ProductId
+            $homeResponse = Invoke-WebRequest @homeRequest
+            $homeHtml = [string]$homeResponse.Content
+            if ($homeHtml -match '(?is)Just a moment|cf-chl-|Attention Required!|Cloudflare Ray ID') {
+                throw 'The resolver home page returned a Cloudflare challenge; no session cookie could be established.'
             }
 
-            $body = @{
-                type = $lookupType
-                url  = $lookupValue
-                ring = 'Retail'
-                lang = 'en-US'
-            }
-
+            # Encode the form explicitly. This avoids Windows PowerShell 5.1
+            # differences when it serializes a hashtable passed to -Body.
+            $formBody = 'type=' + [uri]::EscapeDataString($lookup.Type) +
+                '&url=' + [uri]::EscapeDataString($lookup.Value) +
+                '&ring=Retail&lang=en-US'
             $apiRequest = @{
-                Uri             = $script:ResolverApiUri
-                Method          = 'Post'
-                Headers         = $headers
-                UserAgent       = $script:UserAgent
-                WebSession      = $session
-                ContentType     = 'application/x-www-form-urlencoded'
-                Body            = $body
-                UseBasicParsing = $true
-                TimeoutSec      = 75
+                Uri                = $script:ResolverApiUri
+                Method             = 'Post'
+                Headers            = $headers
+                UserAgent          = $script:UserAgent
+                WebSession         = $session
+                ContentType        = 'application/x-www-form-urlencoded'
+                Body               = $formBody
+                UseBasicParsing    = $true
+                TimeoutSec         = 75
+                MaximumRedirection = 5
+                ErrorAction        = 'Stop'
             }
             $response = Invoke-WebRequest @apiRequest
 
             $html = [string]$response.Content
+            if ([string]::IsNullOrWhiteSpace($html) -and $response.RawContent -match '(?s)\r?\n\r?\n(?<body>.*)$') {
+                $html = [string]$Matches['body']
+            }
             if ([string]::IsNullOrWhiteSpace($html)) {
-                throw 'The Store package resolver returned an empty response.'
+                throw 'The Store package resolver returned an empty response body.'
             }
             if ($html -match '(?is)Just a moment|cf-chl-|Attention Required!|Cloudflare Ray ID') {
                 throw 'The resolver returned a Cloudflare challenge instead of package results.'
             }
 
             $found = New-Object System.Collections.Generic.List[object]
-            $anchorPattern = '(?is)<a\b[^>]*href\s*=\s*["''](?<url>[^"'']+)["''][^>]*>(?<text>.*?)</a>'
+            $anchorPattern = '(?is)<a\b(?<attributes>[^>]*)>(?<text>.*?)</a>'
+            $hrefPattern = '(?is)\bhref\s*=\s*(?:"(?<double>[^"]+)"|''(?<single>[^'']+)''|(?<bare>[^\s>]+))'
 
             foreach ($match in [regex]::Matches($html, $anchorPattern)) {
-                $href = [System.Net.WebUtility]::HtmlDecode($match.Groups['url'].Value.Trim())
+                $hrefMatch = [regex]::Match($match.Groups['attributes'].Value, $hrefPattern)
+                if (-not $hrefMatch.Success) { continue }
+                $href = $hrefMatch.Groups['double'].Value
+                if ([string]::IsNullOrWhiteSpace($href)) { $href = $hrefMatch.Groups['single'].Value }
+                if ([string]::IsNullOrWhiteSpace($href)) { $href = $hrefMatch.Groups['bare'].Value }
+                $href = [System.Net.WebUtility]::HtmlDecode($href.Trim())
                 if ([string]::IsNullOrWhiteSpace($href)) { continue }
 
-                try { $absoluteUri = [uri]::new([uri]$script:ResolverBaseUri, $href) }
-                catch { continue }
+                $absoluteUri = $null
+                if (-not [uri]::TryCreate([uri]$script:ResolverBaseUri, $href, [ref]$absoluteUri)) { continue }
 
-                # The resolver must return Microsoft's package CDN, not arbitrary download hosts.
+                # Only allow Microsoft's delivery CDN. Resolver HTML must never
+                # be able to redirect this installer to an arbitrary host.
                 if ($absoluteUri.Scheme -ine 'https' -or
                     ($absoluteUri.DnsSafeHost -ine 'delivery.mp.microsoft.com' -and
                      -not $absoluteUri.DnsSafeHost.EndsWith('.delivery.mp.microsoft.com', [StringComparison]::OrdinalIgnoreCase))) {
@@ -684,17 +748,23 @@ function Get-StorePackageLinks {
             }
 
             $preview = ($html -replace '\s+', ' ').Trim()
-            if ($preview.Length -gt 600) { $preview = $preview.Substring(0, 600) }
-            Write-Log "No compatible package links were parsed. Response preview: $preview" 'WARN'
-            throw 'The resolver response contained no recognizable compatible APPX/MSIX links.'
+            if ($preview.Length -gt 450) { $preview = $preview.Substring(0, 450) }
+            $noLinksMessage = "The resolver returned HTTP $([int]$response.StatusCode) but no compatible Microsoft CDN APPX/MSIX links were found. Response preview: $preview"
+            $attemptErrors.Add("Attempt $attempt ($($lookup.Label)): $noLinksMessage")
+            Write-Log $noLinksMessage 'WARN'
         }
         catch {
-            Write-Log "Package link lookup attempt $attempt failed: $($_.Exception.Message)" 'WARN'
-            if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
+            $detail = Get-WebRequestFailureDetails -ErrorRecord $_
+            $attemptMessage = "Attempt $attempt ($($lookup.Label)) failed: $detail"
+            $attemptErrors.Add($attemptMessage)
+            Write-Log $attemptMessage 'WARN'
         }
+
+        if ($attempt -lt $lookupRequests.Count) { Start-Sleep -Seconds (2 * $attempt) }
     }
 
-    throw 'Unable to retrieve package links after three attempts. The resolver may be unavailable, rate-limiting requests, or changing its response.'
+    $combinedDetails = $attemptErrors -join ' || '
+    throw "Unable to retrieve Microsoft Store package links for product $ProductId. The resolver may be temporarily unavailable, blocked by the network, or returning a changed response. Details: $combinedDetails"
 }
 
 function Save-StorePackages {
@@ -946,12 +1016,14 @@ try {
         Write-Log "Intel Graphics Command Center is already installed (version $($currentlyInstalled[0].Version)); checking for the current Store package." 'INFO'
     }
 
+    $script:InstallerExitCode = 20
     Write-Log "Resolving Microsoft Store product $ProductId..."
     $storeLinks = @(Get-StorePackageLinks -ProductId $ProductId -Architecture $targetArchitecture)
     if ($storeLinks.Count -eq 0) {
         throw 'The package resolver did not return any compatible package links.'
     }
 
+    $script:InstallerExitCode = 30
     Write-Host ''
     Write-Log "Downloading and validating $($storeLinks.Count) compatible package(s)..."
     $savedFiles = @(Save-StorePackages -Links $storeLinks -Directory $DownloadDir -Architecture $targetArchitecture)
@@ -1040,6 +1112,7 @@ try {
     }
 
     if (-not $skipInstall) {
+        $script:InstallerExitCode = 40
         $requiredDependencies = @($main.Dependencies)
         if ($requiredDependencies.Count -eq 0) {
             Write-Log 'The main manifest declares no required PackageDependency entries.' 'INFO'
@@ -1109,6 +1182,7 @@ try {
             Start-Sleep -Seconds 1
         }
     }
+    $script:InstallerExitCode = 50
     if (-not $installedPackage) {
         throw 'Windows did not report the Intel Graphics Command Center package as installed after the install workflow.'
     }
@@ -1139,7 +1213,8 @@ try {
 catch {
     $failureMessage = $_.Exception.Message
     $failureHResult = ('0x{0:X8}' -f $_.Exception.HResult)
-    try { Write-Log "$failureMessage (HRESULT $failureHResult)" 'ERROR' }
+    $exitCode = [int]$script:InstallerExitCode
+    try { Write-Log "$failureMessage (HRESULT $failureHResult; installer exit code $exitCode)" 'ERROR' }
     catch { Write-Host "[ERROR] $failureMessage" -ForegroundColor Red }
 
     Write-Host ''
@@ -1149,5 +1224,6 @@ catch {
     Write-Host 'Intel installation guidance:' -ForegroundColor Gray
     Write-Host 'https://www.intel.com/content/www/us/en/support/articles/000055840/graphics/processor-graphics.html' -ForegroundColor Gray
     Write-Host "Microsoft Store listing: $StoreUrl" -ForegroundColor Gray
-    exit 1
+    Write-Host "Installer exit code: $exitCode" -ForegroundColor Yellow
+    exit $exitCode
 }
