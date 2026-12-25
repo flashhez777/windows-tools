@@ -19,6 +19,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate installer PowerShell syntax
+        shell: pwsh
+        run: |
+          $path = Join-Path $PWD 'witcher3/FlashUHD-RenderFix/Install-FlashUHD-RenderFix.ps1'
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
       - name: Build Debug and Release
         shell: pwsh
         run: |
