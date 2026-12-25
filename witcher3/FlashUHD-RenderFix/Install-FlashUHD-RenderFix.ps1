@@ -19,6 +19,27 @@ function Find-VsWhere {
     @("$ProgramFilesX86\Microsoft Visual Studio\Installer\vswhere.exe","$env:ProgramFiles\Microsoft Visual Studio\Installer\vswhere.exe") |
         Where-Object { Test-Path $_ } | Select-Object -First 1
 }
+function Download-File([string]$Uri,[string]$Destination) {
+    $curl=Get-Command curl.exe -ErrorAction SilentlyContinue
+    if($curl) {
+        & $curl.Source --fail --location --retry 3 --retry-delay 2 --output $Destination $Uri
+        if($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $Destination) -and (Get-Item -LiteralPath $Destination).Length -gt 0){return}
+        Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+    }
+    Invoke-WebRequest -Uri $Uri -OutFile $Destination -UseBasicParsing
+    if(-not (Test-Path -LiteralPath $Destination) -or (Get-Item -LiteralPath $Destination).Length -eq 0){throw "Download failed: $Uri"}
+}
+function Install-VsBuildTools {
+    param([string]$InstallerPath)
+    Write-Host '==> Downloading official Visual Studio 2022 Build Tools bootstrapper with curl/PowerShell (no winget)'
+    Download-File 'https://aka.ms/vs/17/release/vs_buildtools.exe' $InstallerPath
+    Write-Host '==> Installing MSVC C++ Build Tools and Windows SDK; this is a large Microsoft download'
+    $installPath=Join-Path $env:ProgramFiles 'Microsoft Visual Studio\2022\BuildTools'
+    $arguments=@('--quiet','--wait','--norestart','--nocache','--installPath',('"' + $installPath + '"'),'--add','Microsoft.VisualStudio.Workload.VCTools','--includeRecommended')
+    $process=Start-Process -FilePath $InstallerPath -ArgumentList $arguments -Wait -PassThru
+    if($process.ExitCode -notin @(0,3010,1641)){throw "Visual Studio Build Tools installer failed with exit code $($process.ExitCode)."}
+    if($process.ExitCode -in @(3010,1641)){Write-Warning 'Visual Studio installer requests a restart. Reboot if MSVC is not detected.'}
+}
 function Find-GameInstall {
     $paths=New-Object System.Collections.Generic.List[string]
     $roots=@("$ProgramFilesX86\Steam","$env:ProgramFiles\Steam") | Where-Object { Test-Path $_ }
@@ -72,11 +93,8 @@ try {
     if($vswhere){$vsPath=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath}
     if(-not $vsPath) {
         if($SkipBuildToolsInstall){throw 'MSVC C++ Build Tools missing; automatic installation disabled.'}
-        $winget=Get-Command winget.exe -ErrorAction SilentlyContinue
-        if(-not $winget){throw 'winget not found. Install Visual Studio 2022 Build Tools with Desktop development with C++, then rerun.'}
-        Write-Host '==> Installing Visual Studio 2022 Build Tools and recommended Windows SDK (large download)'
-        & $winget.Source install --id Microsoft.VisualStudio.2022.BuildTools --exact --silent --accept-package-agreements --accept-source-agreements --override '--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
-        if($LASTEXITCODE -ne 0){throw "Build Tools installation failed: $LASTEXITCODE"}
+        $bootstrapper=Join-Path $WorkRoot 'vs_buildtools.exe'
+        Install-VsBuildTools -InstallerPath $bootstrapper
         $until=(Get-Date).AddMinutes(12)
         do {
             Start-Sleep 10
@@ -91,7 +109,7 @@ try {
     foreach($rel in $files) {
         $dest=Join-Path $WorkRoot $rel
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
-        Invoke-WebRequest -Uri "$RawRoot/$rel" -OutFile $dest -UseBasicParsing
+        Download-File "$RawRoot/$rel" $dest
         if(-not (Test-Path $dest) -or (Get-Item $dest).Length -eq 0){throw "Download failed: $rel"}
     }
 
