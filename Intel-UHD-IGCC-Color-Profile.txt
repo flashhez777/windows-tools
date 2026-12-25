@@ -99,6 +99,39 @@ WINDOWS / DISPLAY BASELINE
    third-party LUTs, Night light, vendor enhancement and ICC calibration)
    without understanding which pipeline is active.
 
+WINDOWS COLOR MANAGEMENT — BRIGHTNESS VALUE
+--------------------------------------------
+Windows Color Management does not provide a universal numeric
+brightness value such as 50 or 100. The Display Color Calibration
+wizard's brightness step is adjusted using the display's physical
+brightness control (laptop brightness keys/Windows brightness slider,
+or the monitor OSD), not by entering a GPU RGB channel value.
+
+Recommended procedure for this profile:
+1. Keep IGCC overall Brightness Enhancement and per-channel RGB
+   brightness at the display's neutral/default baseline initially.
+2. Open Color Management > Advanced > Calibrate display (or search
+   for "Calibrate display color").
+3. At the brightness step, use the panel brightness control and follow
+   the wizard's black-detail reference image. Do not force a guessed
+   percentage: panel luminance and the brightness curve vary by device.
+4. If a colorimeter is available, a practical SDR starting target is
+   about 100–120 cd/m² in a dim/controlled room; choose a different
+   luminance for a brighter room. This is a measured luminance target,
+   not a Windows slider percentage.
+5. At the contrast step, use the display's own contrast control if
+   available and preserve highlight detail. Do not use RGB contrast
+   sliders to compensate for an incorrect backlight level.
+6. At RGB color-balance, remove visible color tint from neutral gray
+   without changing the requested IGCC Hue 9 / Saturation 100.
+
+Important distinction:
+- Windows brightness/backlight changes panel luminance.
+- IGCC RGB Brightness Enhancement changes the GPU's color signal.
+- Windows Color Management assigns ICC profiles and launches
+  calibration; it is not itself a universal brightness-number control.
+Do not treat these controls as interchangeable.
+
 GAMMA AND CALIBRATION
 ---------------------
 Some IGCC versions do not expose gamma. Intel directs users to Windows
