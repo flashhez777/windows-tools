@@ -15,12 +15,12 @@ Run Install-VSCode.bat from the repository root, or:
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\vscode\Install-VSCode.ps1
 
-The Build Tools bootstrapper is downloaded from Microsoft and its Authenticode signature is checked before execution. Language toolchains are installed or verified through exact package IDs from the WinGet source. Build Tools and machine-scoped package installations may trigger UAC prompts. The installer does not reboot Windows automatically. WinGet must be available (Microsoft App Installer) for language toolchains; rerun after installing/updating App Installer when WinGet is missing.
+The Build Tools bootstrapper is downloaded from Microsoft and its Authenticode signature is checked before execution. WinGet is the primary application installer. When WinGet is unavailable or a package install fails, supported tools use direct vendor download/install fallbacks. curl.exe is the primary transfer utility; PowerShell Invoke-WebRequest is its fallback. NuGet CLI is installed from dist.nuget.org for legacy package restore and compiler/reference-assembly fallback. Newly installed user tool directories are prepended to the user PATH; JDK 21 sets JAVA_HOME to its resolved installation directory. Build Tools and machine-scoped package installations may trigger UAC prompts. The installer does not reboot Windows automatically.
 
 ## Installer options
 
 - `-SkipBuildTools` skips MSVC, MSBuild, and .NET Framework 4.8 Build Tools components.
-- `-SkipLanguageToolchains` skips Git, PowerShell 7, .NET SDK 10, Python, Node.js, Java, Go, Rust, PHP, CMake, Ninja, Terraform, and GitHub CLI.
+- `-SkipLanguageToolchains` skips Git, PowerShell 7, .NET SDK 10, Python, Node.js, Java, Go, Rust, PHP, CMake, Ninja, Terraform, and GitHub CLI. NuGet CLI is still bootstrapped for .NET restore/compiler fallback.
 - `-SkipExtensions` skips Marketplace extension installation.
 - `-NoLaunch` leaves VS Code closed after installation.
 - `-NoFileAssociations` and `-NoContextMenu` skip the respective Explorer integrations.
@@ -29,7 +29,7 @@ The Build Tools bootstrapper is downloaded from Microsoft and its Authenticode s
 
 Run New-VSCodeWorkspace.ps1 from the installed template against a project directory. It creates .vscode/tasks.json, launch.json, settings.json, and helper scripts. Existing files are preserved unless the template command receives -Force.
 
-- **C# standalone**: Roslyn csc.exe compiles the active .cs file against .NET Framework 4.8 reference assemblies. Debug produces symbols and disables optimization; Release enables optimization.
+- **C# standalone**: Roslyn csc.exe compiles the active .cs file against .NET Framework 4.8 reference assemblies. If the Visual Studio copy is absent, NuGet downloads Microsoft.Net.Compilers.Toolset and Microsoft.NETFramework.ReferenceAssemblies.net48. Debug produces symbols and disables optimization; Release enables optimization.
 - **C# project**: MSBuild builds the nearest unambiguous .sln or .csproj in Debug/Release.
 - **C/C++ standalone**: MSVC cl.exe compiles the active .c, .cc, .cpp, or .cxx file. The script imports the x64 environment from Visual Studio's VsDevCmd.bat.
 - **C++ project**: MSBuild builds the nearest unambiguous .sln or .vcxproj using the x64 platform.
@@ -54,5 +54,5 @@ Docker Desktop/engine and WSL2 are not enabled or installed. They require Window
 
 - This package targets Windows 10/11 x64.
 - It configures .NET Framework 4.8. .NET Framework is Windows-only; modern .NET SDK projects use the .NET SDK and their own target framework.
-- Debugging project types and languages depends on the corresponding compiler/debugger/runtime being installed.
+- Legacy packages.config projects restore through nuget.exe; modern PackageReference projects restore through MSBuild. Python fallback uses Astral uv to install a managed CPython runtime; PowerShell fallback extracts the official ZIP release. Debugging project types and languages depends on the corresponding compiler/debugger/runtime being installed.
 - VS Code extensions are sourced from the Visual Studio Code Marketplace. Marketplace availability or publisher changes can cause individual extension installs to fail; failures are logged and do not abort the rest of the setup.

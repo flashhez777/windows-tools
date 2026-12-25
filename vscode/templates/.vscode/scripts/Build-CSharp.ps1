@@ -37,14 +37,44 @@ function Find-ProjectFile {
     return $null
 }
 
+function Invoke-NuGetRestore {
+    param([string]$ProjectFile)
+    $projectDirectory = Split-Path -Parent $ProjectFile
+    $legacyPackages = @(Get-ChildItem -LiteralPath $projectDirectory -Filter 'packages.config' -File -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' })
+    if ($legacyPackages.Count -eq 0) { return }
+
+    $nugetExe = $env:FLASH_NUGET_EXE
+    if ([string]::IsNullOrWhiteSpace($nugetExe) -or -not (Test-Path -LiteralPath $nugetExe)) {
+        $nugetExe = Join-Path $env:LOCALAPPDATA 'Flash\Tools\NuGet\nuget.exe'
+    }
+    if (-not (Test-Path -LiteralPath $nugetExe)) {
+        throw 'NuGet CLI is required to restore legacy packages.config dependencies. Run Install-VSCode.bat first.'
+    }
+
+    if ([IO.Path]::GetExtension($ProjectFile) -ieq '.sln') {
+        Write-Host ('Restoring legacy NuGet packages for solution: {0}' -f $ProjectFile)
+        & $nugetExe restore $ProjectFile -NonInteractive -Verbosity quiet
+        if ($LASTEXITCODE -ne 0) { throw ('NuGet solution restore failed with exit code {0}.' -f $LASTEXITCODE) }
+    }
+    else {
+        foreach ($config in $legacyPackages) {
+            Write-Host ('Restoring packages.config: {0}' -f $config.FullName)
+            & $nugetExe restore $config.FullName -PackagesDirectory (Join-Path $projectDirectory 'packages') -NonInteractive -Verbosity quiet
+            if ($LASTEXITCODE -ne 0) { throw ('NuGet restore failed for {0} with exit code {1}.' -f $config.FullName,$LASTEXITCODE) }
+        }
+    }
+}
+
 function Invoke-MSBuild {
     param([string]$ProjectFile, [string]$BuildConfiguration)
     $vs = Get-VSInstallPath
     if (-not $vs) { throw 'Visual Studio MSBuild was not found. Run the VS Code installer with Build Tools enabled.' }
     $msbuild = Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe'
     if (-not (Test-Path -LiteralPath $msbuild)) { throw ('MSBuild executable not found: {0}' -f $msbuild) }
+    Invoke-NuGetRestore -ProjectFile $ProjectFile
     Write-Host ('Building project with MSBuild: {0}' -f $ProjectFile)
-    & $msbuild $ProjectFile '/m' '/t:Build' ('/p:Configuration={0}' -f $BuildConfiguration) '/verbosity:minimal'
+    & $msbuild $ProjectFile '/m' '/t:Build' '/restore' ('/p:Configuration={0}' -f $BuildConfiguration) '/verbosity:minimal'
     if ($LASTEXITCODE -ne 0) { throw ('MSBuild failed with exit code {0}.' -f $LASTEXITCODE) }
 }
 
@@ -68,16 +98,83 @@ if ($ProjectPath) {
 if (-not (Test-Path -LiteralPath $SourceFile -PathType Leaf)) { throw ('Source file not found: {0}' -f $SourceFile) }
 if ([IO.Path]::GetExtension($SourceFile) -ine '.cs') { throw 'The C# standalone task only accepts .cs source files. Use the C/C++ task for native source files.' }
 
-$vs = Get-VSInstallPath
-if (-not $vs) { throw 'Visual Studio Build Tools/MSBuild not found. Install Build Tools with the windows-tools VS Code installer.' }
-$csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
-if (-not (Test-Path -LiteralPath $csc)) { throw ('Roslyn csc.exe was not found: {0}' -f $csc) }
-
-$pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
-$referenceRoot = Join-Path $pf86 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'
-if (-not (Test-Path -LiteralPath (Join-Path $referenceRoot 'mscorlib.dll'))) {
-    throw ('The .NET Framework 4.8 reference assemblies are missing: {0}. Rerun the installer with Build Tools enabled.' -f $referenceRoot)
+function Get-NuGetExecutable {
+    $nugetExe = $env:FLASH_NUGET_EXE
+    if ([string]::IsNullOrWhiteSpace($nugetExe) -or -not (Test-Path -LiteralPath $nugetExe)) {
+        $nugetExe = Join-Path $env:LOCALAPPDATA 'Flash\Tools\NuGet\nuget.exe'
+    }
+    if (-not (Test-Path -LiteralPath $nugetExe)) {
+        $command = Get-Command nuget.exe -ErrorAction SilentlyContinue
+        if ($command) { $nugetExe = $command.Source }
+    }
+    if (-not (Test-Path -LiteralPath $nugetExe)) {
+        throw 'NuGet CLI is required for the C# compiler fallback. Run Install-VSCode.bat first.'
+    }
+    return $nugetExe
 }
+
+function Install-NuGetPackage {
+    param([string]$PackageId,[string]$PackageRoot,[string]$NuGetExe)
+    $existing = Get-ChildItem -LiteralPath $PackageRoot -Directory -Filter ($PackageId + '.*') -ErrorAction SilentlyContinue |
+        Sort-Object -Property LastWriteTime -Descending | Select-Object -First 1
+    if ($existing) { return $existing.FullName }
+    Write-Host ('Installing NuGet fallback package: {0}' -f $PackageId)
+    & $NuGetExe install $PackageId -OutputDirectory $PackageRoot -NonInteractive -Verbosity quiet -Source 'https://api.nuget.org/v3/index.json'
+    if ($LASTEXITCODE -ne 0) { throw ('NuGet install failed for {0} (exit {1}).' -f $PackageId,$LASTEXITCODE) }
+    $installed = Get-ChildItem -LiteralPath $PackageRoot -Directory -Filter ($PackageId + '.*') -ErrorAction SilentlyContinue |
+        Sort-Object -Property LastWriteTime -Descending | Select-Object -First 1
+    if (-not $installed) { throw ('NuGet package directory was not created for {0}.' -f $PackageId) }
+    return $installed.FullName
+}
+
+function Resolve-CSharpCompilerAndReferences {
+    $vs = Get-VSInstallPath
+    $csc = $null
+    if ($vs) {
+        $candidate = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
+        if (Test-Path -LiteralPath $candidate) { $csc = $candidate }
+    }
+
+    $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+    $referenceRoot = Join-Path $pf86 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'
+    if (-not (Test-Path -LiteralPath (Join-Path $referenceRoot 'mscorlib.dll'))) { $referenceRoot = $null }
+
+    if (-not $csc -or -not $referenceRoot) {
+        $nugetExe = Get-NuGetExecutable
+        $packageRoot = Join-Path $env:LOCALAPPDATA 'Flash\Tools\NuGet\packages'
+        New-Item -ItemType Directory -Path $packageRoot -Force | Out-Null
+    }
+
+    if (-not $csc) {
+        $compilerPackage = Install-NuGetPackage -PackageId 'Microsoft.Net.Compilers.Toolset' -PackageRoot $packageRoot -NuGetExe $nugetExe
+        $compiler = Get-ChildItem -LiteralPath $compilerPackage -Filter 'csc.exe' -File -Recurse |
+            Where-Object { $_.FullName -match '[\\/]tasks[\\/]net472[\\/]csc\.exe$' } | Select-Object -First 1
+        if (-not $compiler) {
+            $compiler = Get-ChildItem -LiteralPath $compilerPackage -Filter 'csc.exe' -File -Recurse | Select-Object -First 1
+        }
+        if (-not $compiler) { throw 'NuGet Roslyn package was installed but no csc.exe was found.' }
+        $csc = $compiler.FullName
+        Write-Host ('Using NuGet Roslyn fallback: {0}' -f $csc)
+    }
+
+    if (-not $referenceRoot) {
+        $referencePackage = Install-NuGetPackage -PackageId 'Microsoft.NETFramework.ReferenceAssemblies.net48' -PackageRoot $packageRoot -NuGetExe $nugetExe
+        $reference = Get-ChildItem -LiteralPath $referencePackage -Filter 'mscorlib.dll' -File -Recurse |
+            Where-Object { $_.FullName -match '[\\/]\.NETFramework[\\/]v4\.8[\\/]mscorlib\.dll$' } | Select-Object -First 1
+        if (-not $reference) {
+            $reference = Get-ChildItem -LiteralPath $referencePackage -Filter 'mscorlib.dll' -File -Recurse | Select-Object -First 1
+        }
+        if (-not $reference) { throw 'NuGet .NET Framework 4.8 reference package was installed but mscorlib.dll was not found.' }
+        $referenceRoot = $reference.Directory.FullName
+        Write-Host ('Using NuGet .NET Framework 4.8 reference fallback: {0}' -f $referenceRoot)
+    }
+
+    return [pscustomobject]@{ Csc = $csc; ReferenceRoot = $referenceRoot }
+}
+
+$compileTools = Resolve-CSharpCompilerAndReferences
+$csc = $compileTools.Csc
+$referenceRoot = $compileTools.ReferenceRoot
 
 $source = (Resolve-Path -LiteralPath $SourceFile).Path
 $sourceDirectory = Split-Path -Parent $source

@@ -21,7 +21,7 @@ The VS Code installer provisions a Windows development environment with:
 3. Approve the Windows UAC prompt when Visual Studio Build Tools are installed.
 4. Open a project folder in VS Code.
 
-The installer does not run until you start it. It does not remove existing VS Code extensions or overwrite existing project-level .vscode files. WinGet installs the listed runtimes from exact package IDs; Visual Studio Build Tools uses Microsoft's signed installer.
+The installer does not run until you start it. It does not remove existing VS Code extensions or overwrite existing project-level .vscode files. WinGet installs the listed runtimes from exact package IDs. When WinGet fails, the installer tries direct vendor downloads for supported packages. curl.exe is the primary download transport with Invoke-WebRequest as its backup. The official NuGet CLI is installed for legacy .NET package restore and as a compiler/reference-assembly fallback. Newly installed per-user tool directories are prepended to the user PATH so older machine-wide runtimes do not mask them. When WinGet cannot provide Python, Astral uv installs a managed CPython 3.14 distribution.
 
 ### Add the build/debug template to a project
 
@@ -42,7 +42,7 @@ Open that folder in VS Code. Use Terminal → Run Build Task to select a Debug o
 
 **Compiler distinction:** csc.exe compiles C#. Native C and C++ are compiled by MSVC cl.exe; the installer configures both. VS Code is an editor and does not itself include compilers.
 
-The standalone-file tasks compile the active source file. Project tasks build a matching solution/project in the workspace. The installer also provisions runtimes/toolchains for Python, Java, JavaScript/TypeScript, Go, Rust, PHP, and Terraform. Docker/WSL extensions can connect to an existing engine or WSL installation; those Windows features are not enabled automatically.
+The standalone-file tasks compile the active source file. Project tasks build a matching solution/project in the workspace. The installer also provisions runtimes/toolchains for Python, Java, JavaScript/TypeScript, Go, Rust, PHP, and Terraform. curl.exe downloads installer assets first; PowerShell Invoke-WebRequest is the transport fallback. Docker/WSL extensions can connect to an existing engine or WSL installation; those Windows features are not enabled automatically.
 
 ### File associations and context menu
 
