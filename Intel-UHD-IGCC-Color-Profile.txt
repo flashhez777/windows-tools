@@ -1,62 +1,55 @@
-FLASH INTEL GRAPHICS COMMAND CENTER — UHD 610 COLOR PROFILE
-============================================================
+FLASH INTEL GRAPHICS COMMAND CENTER — UHD 610 NATURAL COLOR PROFILE
+======================================================================
 
 Purpose
 -------
-A restrained, NVIDIA-style desktop color tune for Intel UHD Graphics 610.
-This is a manual reference profile. Intel Graphics Command Center (IGCC)
-does not expose a universal, supported import format for these values, so
-this file does not claim to apply settings automatically.
+A softer, less fatiguing color tune for Intel UHD 610. The previous
+profile was too aggressive: saturation at 100 and increased contrast can
+make bright colors look like a flashbang.
 
-YOUR CURRENT SETTINGS
----------------------
-Hue:        9
-Saturation: 100
+RECOMMENDED SOFTER PROFILE
+--------------------------
+Hue:        9       (retain your requested hue)
+Saturation: 60      (reduce from 100)
+Brightness: -5      (slightly lower driver brightness, if the slider
+                    supports negative values; otherwise use its neutral
+                    midpoint/default)
+Contrast:   45      (reduce from 52; if this makes the image flat, use 48)
+Gamma:      1.00    (neutral, if exposed)
 
-RECOMMENDED STARTING PROFILE
-----------------------------
-Brightness: 0
-Contrast:   52
-Gamma:      1.00 (neutral, if a gamma control is available)
-Hue:        9
-Saturation: 100 (keep your current value)
-
-RGB CHANNEL BASELINE
---------------------
-If your IGCC version or display driver exposes separate R/G/B controls,
-start with identical values for every channel:
+RGB CHANNELS
+------------
+Keep the three channels neutral and equal. Do not boost individual colors.
 
                  RED     GREEN     BLUE
 Brightness:       0        0         0
 Contrast:        50       50        50
 
-Do not independently boost one channel unless the display has a measured
-color cast. Unequal RGB adjustments can introduce tint and grayscale
-tracking errors. If IGCC does not show per-channel controls, skip this
-section; do not substitute Windows registry edits or undocumented driver
-keys.
+If IGCC uses a different numeric scale, use the neutral/default position
+for RGB brightness and contrast rather than copying these numbers blindly.
+If separate RGB controls are not available, skip this section.
 
-TUNING ORDER
-------------
-1. Set the display to its native resolution and preferred refresh rate.
-2. Disable Night light, HDR (unless calibrated for HDR), and third-party
-   color filters while tuning.
-3. Set brightness to 0 and contrast to 52 as the initial IGCC baseline.
-4. Keep Hue 9 and Saturation 100 as requested.
-5. Check near-black shadow detail, white highlight detail, neutral grays,
-   skin tones, and saturated red/green/blue test patches.
-6. If whites lose detail or bright areas look harsh, return contrast to 50.
-   If the image looks washed out, do not immediately raise saturation:
-   first verify the monitor's own picture mode and RGB range.
-7. Save a monitor/driver profile if your display software supports it.
+ADJUSTMENT ORDER
+----------------
+1. Keep Hue at 9.
+2. Reduce Saturation from 100 to 60 first. This is the main correction.
+3. Set Brightness slightly below neutral. If the image becomes too dark,
+   return it to neutral rather than lowering monitor backlight excessively.
+4. Set Contrast to 45. If shadow detail disappears or the picture looks
+   dull, increase gradually to 48; avoid going above 50 initially.
+5. Keep Gamma at 1.00 / neutral.
+6. Check a white webpage, gray gradients, skin tones, and colorful game
+   scenes. Whites should retain detail and reds should not look fluorescent.
+7. Change one control at a time and keep the setting only if it improves
+   the actual panel.
 
 IMPORTANT
 ---------
-These are starting values, not a hardware-calibrated result. The visible
-effect depends on the panel, monitor OSD, driver version, color range, and
-current display mode. Brightness 0 means neutral/no driver offset; it does
-not mean the monitor backlight should be set to zero.
+These are conservative starting values, not a measured calibration.
+IGCC slider ranges and defaults vary by driver and display. If a control's
+scale does not match the values above, use the stated direction and adjust
+in small increments. Do not use undocumented registry keys or force
+unsupported per-channel values.
 
-For a more accurate result, calibrate against the actual display using a
-hardware colorimeter. Do not expect IGCC controls to match NVIDIA sliders
-numerically: the vendors use different control ranges and processing paths.
+For accurate color, use a hardware colorimeter. NVIDIA and Intel controls
+do not necessarily share equivalent numeric scales.
