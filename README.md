@@ -8,6 +8,7 @@ The VS Code installer provisions a Windows development environment with:
 
 - Visual Studio Code stable (per-user installation).
 - Visual Studio 2022 Build Tools with the MSVC x64 toolchain.
+- Git, PowerShell 7, .NET SDK 10, Python 3.14, Node.js LTS, Microsoft OpenJDK 21, Go, Rust stable/rust-analyzer, PHP 8.4, CMake, Ninja, Terraform, and GitHub CLI.
 - .NET Framework 4.8 SDK and targeting pack.
 - A curated programming extension set for C#, C/C++, Python, JavaScript/TypeScript, Java, Go, Rust, PHP, PowerShell, Docker, YAML, Markdown, Git, and remote development.
 - Debug and Release build tasks for standalone C# and C/C++ source files, plus MSBuild project/solution tasks.
@@ -20,7 +21,7 @@ The VS Code installer provisions a Windows development environment with:
 3. Approve the Windows UAC prompt when Visual Studio Build Tools are installed.
 4. Open a project folder in VS Code.
 
-The installer does not run until you start it. It does not remove existing VS Code extensions or overwrite existing project-level .vscode files.
+The installer does not run until you start it. It does not remove existing VS Code extensions or overwrite existing project-level .vscode files. WinGet installs the listed runtimes from exact package IDs; Visual Studio Build Tools uses Microsoft's signed installer.
 
 ### Add the build/debug template to a project
 
@@ -41,7 +42,7 @@ Open that folder in VS Code. Use Terminal → Run Build Task to select a Debug o
 
 **Compiler distinction:** csc.exe compiles C#. Native C and C++ are compiled by MSVC cl.exe; the installer configures both. VS Code is an editor and does not itself include compilers.
 
-The standalone-file tasks compile the active source file. Project tasks build a matching solution/project in the workspace. Other language extensions are preinstalled, but each language still needs its own runtime or compiler to build/run code.
+The standalone-file tasks compile the active source file. Project tasks build a matching solution/project in the workspace. The installer also provisions runtimes/toolchains for Python, Java, JavaScript/TypeScript, Go, Rust, PHP, and Terraform. Docker/WSL extensions can connect to an existing engine or WSL installation; those Windows features are not enabled automatically.
 
 ### File associations and context menu
 
@@ -55,6 +56,7 @@ The PowerShell installer supports:
 
 - -SkipBuildTools — install VS Code, extensions, and workspace template without installing MSVC/.NET Framework build components.
 - -SkipExtensions — do not install the extension list.
+- -SkipLanguageToolchains — skip Git and language/toolchain dependencies.
 - -NoLaunch — do not open VS Code after setup.
 - -NoFileAssociations — skip file-type registrations while retaining the context-menu integration.
 - -NoContextMenu — skip Explorer context-menu entries.

@@ -4,7 +4,8 @@ param(
     [switch]$SkipExtensions,
     [switch]$NoLaunch,
     [switch]$NoFileAssociations,
-    [switch]$NoContextMenu
+    [switch]$NoContextMenu,
+    [switch]$SkipLanguageToolchains,
 )
 
 Set-StrictMode -Version Latest
@@ -161,6 +162,116 @@ function Install-BuildTools {
     Write-Log 'MSVC, MSBuild, Roslyn csc.exe, and .NET Framework 4.8 references verified.'
 }
 
+function Refresh-ProcessPath {
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', [System.EnvironmentVariableTarget]::Machine)
+    $userPath = [Environment]::GetEnvironmentVariable('Path', [System.EnvironmentVariableTarget]::User)
+    $parts = @($machinePath, $userPath, $env:Path) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    $env:Path = ($parts -join ';')
+}
+
+function Install-LanguageToolchains {
+    $winget = Get-WingetPath
+    if (-not $winget) {
+        throw 'WinGet is required for the automatic language toolchain setup. Install or update Microsoft App Installer, then rerun this installer.'
+    }
+
+    $packages = @(
+        @{ Id = 'Git.Git'; Name = 'Git for Windows' },
+        @{ Id = 'Microsoft.PowerShell'; Name = 'PowerShell 7' },
+        @{ Id = 'Microsoft.DotNet.SDK.10'; Name = '.NET SDK 10' },
+        @{ Id = 'Python.Python.3.14'; Name = 'Python 3.14' },
+        @{ Id = 'OpenJS.NodeJS.LTS'; Name = 'Node.js LTS' },
+        @{ Id = 'Microsoft.OpenJDK.21'; Name = 'Microsoft OpenJDK 21' },
+        @{ Id = 'GoLang.Go'; Name = 'Go' },
+        @{ Id = 'Rustlang.Rustup'; Name = 'Rustup and Rust toolchain manager' },
+        @{ Id = 'PHP.PHP.8.4'; Name = 'PHP 8.4' },
+        @{ Id = 'Kitware.CMake'; Name = 'CMake' },
+        @{ Id = 'Ninja-build.Ninja'; Name = 'Ninja' },
+        @{ Id = 'Hashicorp.Terraform'; Name = 'Terraform CLI' },
+        @{ Id = 'GitHub.cli'; Name = 'GitHub CLI' }
+    )
+
+    $failures = @()
+    foreach ($package in $packages) {
+        Write-Log ('Installing or verifying {0} ({1}).' -f $package.Name, $package.Id)
+        & $winget install --id $package.Id --exact --source winget --silent --accept-package-agreements --accept-source-agreements
+        $installExit = $LASTEXITCODE
+
+        if ($installExit -eq 0) {
+            Write-Log ('Ready: {0}.' -f $package.Name)
+            continue
+        }
+
+        $installedOutput = & $winget list --id $package.Id --exact --accept-source-agreements 2>&1 | Out-String
+        $listExit = $LASTEXITCODE
+        if ($installedOutput -match [regex]::Escape($package.Id) -and $installedOutput -notmatch 'No installed package found') {
+            Write-Log ('Already installed: {0}.' -f $package.Name)
+            continue
+        }
+
+        $failures += ('{0} ({1}), install exit {2}, list exit {3}' -f $package.Name, $package.Id, $installExit, $listExit)
+        Write-Log ('Could not install {0} ({1}); see the installer log.' -f $package.Name, $package.Id) 'ERROR'
+    }
+
+    Refresh-ProcessPath
+
+    $javaHome = $null
+    $javaCompiler = Get-Command javac.exe -ErrorAction SilentlyContinue
+    if ($javaCompiler) {
+        $javaHome = Split-Path -Parent (Split-Path -Parent $javaCompiler.Source)
+    }
+    else {
+        $jdkRoot = Join-Path $env:ProgramFiles 'Microsoft'
+        if (Test-Path -LiteralPath $jdkRoot) {
+            $jdkDirectories = Get-ChildItem -LiteralPath $jdkRoot -Directory -Filter 'jdk-21*' -ErrorAction SilentlyContinue |
+                Sort-Object -Property LastWriteTime -Descending
+            foreach ($jdkDirectory in $jdkDirectories) {
+                if (Test-Path -LiteralPath (Join-Path $jdkDirectory.FullName 'bin\javac.exe')) {
+                    $javaHome = $jdkDirectory.FullName
+                    break
+                }
+            }
+        }
+    }
+
+    if ($javaHome -and (Test-Path -LiteralPath (Join-Path $javaHome 'bin\javac.exe'))) {
+        [Environment]::SetEnvironmentVariable('JAVA_HOME', $javaHome, [System.EnvironmentVariableTarget]::User)
+        $env:JAVA_HOME = $javaHome
+        $userPath = [Environment]::GetEnvironmentVariable('Path', [System.EnvironmentVariableTarget]::User)
+        if ([string]::IsNullOrWhiteSpace($userPath)) { $userPath = '' }
+        $javaBin = Join-Path $javaHome 'bin'
+        if (($userPath -split ';') -notcontains $javaBin) {
+            $userPath = ($userPath.TrimEnd(';') + ';' + $javaBin).Trim(';')
+            [Environment]::SetEnvironmentVariable('Path', $userPath, [System.EnvironmentVariableTarget]::User)
+        }
+        if (($env:Path -split ';') -notcontains $javaBin) { $env:Path = $env:Path + ';' + $javaBin }
+        Write-Log ('JAVA_HOME and Java compiler PATH configured: {0}' -f $javaHome)
+    }
+    else {
+        $failures += 'Microsoft OpenJDK 21 installed but javac.exe was not discoverable'
+    }
+
+    $rustup = Get-Command rustup.exe -ErrorAction SilentlyContinue
+    if ($rustup) {
+        Write-Log 'Installing Rust stable toolchain and rust-analyzer component.'
+        & $rustup.Source toolchain install stable --profile default
+        if ($LASTEXITCODE -ne 0) { throw ('rustup stable toolchain installation failed with exit code {0}.' -f $LASTEXITCODE) }
+        & $rustup.Source default stable
+        if ($LASTEXITCODE -ne 0) { throw ('rustup default stable selection failed with exit code {0}.' -f $LASTEXITCODE) }
+        & $rustup.Source component add rust-analyzer
+        if ($LASTEXITCODE -ne 0) { throw ('rustup rust-analyzer component installation failed with exit code {0}.' -f $LASTEXITCODE) }
+    }
+    else {
+        $failures += 'Rustup command was not available after WinGet installation'
+    }
+
+    Refresh-ProcessPath
+    if ($failures.Count -gt 0) {
+        throw ('One or more language toolchains could not be installed: {0}' -f ($failures -join '; '))
+    }
+    Write-Log 'Language toolchain setup completed.'
+}
+
 function Set-VSCodeUserSettings {
     $settingsPath = Join-Path $env:APPDATA 'Code\User\settings.json'
     New-Item -ItemType Directory -Path (Split-Path -Parent $settingsPath) -Force | Out-Null
@@ -234,7 +345,6 @@ function Install-VSCodeExtensions {
         'streetsidesoftware.code-spell-checker','yzhang.markdown-all-in-one','DavidAnson.vscode-markdownlint','bierner.markdown-mermaid',
         'ms-toolsai.jupyter','ms-toolsai.jupyter-keymap','ms-toolsai.jupyter-renderers','ms-vscode.hexeditor',
         'EditorConfig.EditorConfig','prisma.prisma','svelte.svelte-vscode','Vue.volar',
-        'dart-code.dart-code','dart-code.flutter','bmewburn.vscode-intelephense-client','xdebug.php-debug',
         'vscode-icons-team.vscode-icons'
     )
     foreach ($extension in $extensions) {
@@ -256,6 +366,13 @@ try {
     }
     else {
         Install-BuildTools
+    }
+
+    if ($SkipLanguageToolchains) {
+        Write-Log 'Language toolchain installation skipped by request.' 'WARN'
+    }
+    else {
+        Install-LanguageToolchains
     }
 
     $templateSource = Join-Path $PSScriptRoot 'templates'
