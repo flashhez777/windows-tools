@@ -54,5 +54,5 @@ Docker Desktop/engine and WSL2 are not enabled or installed. They require Window
 
 - This package targets Windows 10/11 x64.
 - It configures .NET Framework 4.8. .NET Framework is Windows-only; modern .NET SDK projects use the .NET SDK and their own target framework.
-- Debugging project types and languages depends on the corresponding compiler/debugger/runtime being installed.
+- Legacy packages.config projects restore through nuget.exe; modern PackageReference projects restore through MSBuild. Debugging project types and languages depends on the corresponding compiler/debugger/runtime being installed.
 - VS Code extensions are sourced from the Visual Studio Code Marketplace. Marketplace availability or publisher changes can cause individual extension installs to fail; failures are logged and do not abort the rest of the setup.

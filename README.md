@@ -21,7 +21,7 @@ The VS Code installer provisions a Windows development environment with:
 3. Approve the Windows UAC prompt when Visual Studio Build Tools are installed.
 4. Open a project folder in VS Code.
 
-The installer does not run until you start it. It does not remove existing VS Code extensions or overwrite existing project-level .vscode files. WinGet installs the listed runtimes from exact package IDs; Visual Studio Build Tools uses Microsoft's signed installer.
+The installer does not run until you start it. It does not remove existing VS Code extensions or overwrite existing project-level .vscode files. WinGet installs the listed runtimes from exact package IDs. When WinGet fails, the installer tries direct vendor downloads for supported packages. curl.exe is the primary download transport with Invoke-WebRequest as its backup. The official NuGet CLI is installed for legacy .NET package restore.
 
 ### Add the build/debug template to a project
 

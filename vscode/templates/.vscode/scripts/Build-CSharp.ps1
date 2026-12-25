@@ -37,14 +37,44 @@ function Find-ProjectFile {
     return $null
 }
 
+function Invoke-NuGetRestore {
+    param([string]$ProjectFile)
+    $projectDirectory = Split-Path -Parent $ProjectFile
+    $legacyPackages = @(Get-ChildItem -LiteralPath $projectDirectory -Filter 'packages.config' -File -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' })
+    if ($legacyPackages.Count -eq 0) { return }
+
+    $nugetExe = $env:FLASH_NUGET_EXE
+    if ([string]::IsNullOrWhiteSpace($nugetExe) -or -not (Test-Path -LiteralPath $nugetExe)) {
+        $nugetExe = Join-Path $env:LOCALAPPDATA 'Flash\Tools\NuGet\nuget.exe'
+    }
+    if (-not (Test-Path -LiteralPath $nugetExe)) {
+        throw 'NuGet CLI is required to restore legacy packages.config dependencies. Run Install-VSCode.bat first.'
+    }
+
+    if ([IO.Path]::GetExtension($ProjectFile) -ieq '.sln') {
+        Write-Host ('Restoring legacy NuGet packages for solution: {0}' -f $ProjectFile)
+        & $nugetExe restore $ProjectFile -NonInteractive -Verbosity quiet
+        if ($LASTEXITCODE -ne 0) { throw ('NuGet solution restore failed with exit code {0}.' -f $LASTEXITCODE) }
+    }
+    else {
+        foreach ($config in $legacyPackages) {
+            Write-Host ('Restoring packages.config: {0}' -f $config.FullName)
+            & $nugetExe restore $config.FullName -PackagesDirectory (Join-Path $projectDirectory 'packages') -NonInteractive -Verbosity quiet
+            if ($LASTEXITCODE -ne 0) { throw ('NuGet restore failed for {0} with exit code {1}.' -f $config.FullName,$LASTEXITCODE) }
+        }
+    }
+}
+
 function Invoke-MSBuild {
     param([string]$ProjectFile, [string]$BuildConfiguration)
     $vs = Get-VSInstallPath
     if (-not $vs) { throw 'Visual Studio MSBuild was not found. Run the VS Code installer with Build Tools enabled.' }
     $msbuild = Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe'
     if (-not (Test-Path -LiteralPath $msbuild)) { throw ('MSBuild executable not found: {0}' -f $msbuild) }
+    Invoke-NuGetRestore -ProjectFile $ProjectFile
     Write-Host ('Building project with MSBuild: {0}' -f $ProjectFile)
-    & $msbuild $ProjectFile '/m' '/t:Build' ('/p:Configuration={0}' -f $BuildConfiguration) '/verbosity:minimal'
+    & $msbuild $ProjectFile '/m' '/t:Build' '/restore' ('/p:Configuration={0}' -f $BuildConfiguration) '/verbosity:minimal'
     if ($LASTEXITCODE -ne 0) { throw ('MSBuild failed with exit code {0}.' -f $LASTEXITCODE) }
 }
 
