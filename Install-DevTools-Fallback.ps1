@@ -48,7 +48,7 @@ try {
         Copy-Item -Path (Join-Path $extracted '*') -Destination $nodeVersionDir -Recurse -Force
     }
     $nodeCurrent = Join-Path $root 'Node\current'
-    if (Test-Path $nodeCurrent) { Remove-Item -LiteralPath $nodeCurrent -Force -Recurse }
+    if (Test-Path $nodeCurrent) { & $env:ComSpec /d /c ('rmdir "' + $nodeCurrent + '"') | Out-Null; if (Test-Path $nodeCurrent) { throw 'Could not replace the managed Node.js current junction.' } }
     New-Item -ItemType Junction -Path $nodeCurrent -Target $nodeVersionDir | Out-Null
     Write-Log "Node.js $nodeVersion installed from the official portable archive."
 
