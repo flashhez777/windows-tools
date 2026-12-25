@@ -2,6 +2,7 @@
 param(
     [string]$SourceFile,
     [string]$ProjectPath,
+    [switch]$StandaloneFile,
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug'
 )
 
@@ -66,12 +67,16 @@ function Import-VsDevEnvironment {
     }
 }
 
+if ($StandaloneFile -and $ProjectPath) { throw 'Use -StandaloneFile with -SourceFile, or -ProjectPath for a project build; do not combine them.' }
 if ([string]::IsNullOrWhiteSpace($SourceFile) -and [string]::IsNullOrWhiteSpace($ProjectPath)) {
     throw 'Pass -SourceFile for a standalone C/C++ file or -ProjectPath for a solution/project workspace.'
 }
 
 $searchPath = if ($ProjectPath) { $ProjectPath } else { $SourceFile }
-$project = Find-ProjectFile -StartPath $searchPath
+$project = $null
+if (-not $StandaloneFile) {
+    $project = Find-ProjectFile -StartPath $searchPath
+}
 if ($project) {
     Invoke-MSBuild -ProjectFile $project -BuildConfiguration $Configuration
     exit 0
@@ -105,7 +110,7 @@ $objectPrefix = $objectDirectory + [string][char]92
 
 $arguments = @('/nologo','/W4','/DWIN32','/D_WINDOWS')
 if ($extension -eq '.c') {
-    $arguments += '/TC'
+    $arguments += @('/TC','/std:c17')
 }
 else {
     $arguments += @('/TP','/EHsc','/std:c++20')

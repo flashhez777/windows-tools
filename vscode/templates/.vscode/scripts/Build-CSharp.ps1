@@ -2,6 +2,7 @@
 param(
     [string]$SourceFile,
     [string]$ProjectPath,
+    [switch]$StandaloneFile,
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug'
 )
 
@@ -47,12 +48,16 @@ function Invoke-MSBuild {
     if ($LASTEXITCODE -ne 0) { throw ('MSBuild failed with exit code {0}.' -f $LASTEXITCODE) }
 }
 
+if ($StandaloneFile -and $ProjectPath) { throw 'Use -StandaloneFile with -SourceFile, or -ProjectPath for a project build; do not combine them.' }
 if ([string]::IsNullOrWhiteSpace($SourceFile) -and [string]::IsNullOrWhiteSpace($ProjectPath)) {
     throw 'Pass -SourceFile for a standalone .cs file or -ProjectPath for a solution/project workspace.'
 }
 
 $searchPath = if ($ProjectPath) { $ProjectPath } else { $SourceFile }
-$project = Find-ProjectFile -StartPath $searchPath -Patterns @('*.sln','*.csproj')
+$project = $null
+if (-not $StandaloneFile) {
+    $project = Find-ProjectFile -StartPath $searchPath -Patterns @('*.sln','*.csproj')
+}
 if ($project) {
     Invoke-MSBuild -ProjectFile $project -BuildConfiguration $Configuration
     exit 0

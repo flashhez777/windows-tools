@@ -14,7 +14,8 @@
         "-SourceFile",
         "${file}",
         "-Configuration",
-        "Debug"
+        "Debug",
+        "-StandaloneFile"
       ],
       "group": "build",
       "problemMatcher": "$msCompile",
@@ -36,7 +37,8 @@
         "-SourceFile",
         "${file}",
         "-Configuration",
-        "Release"
+        "Release",
+        "-StandaloneFile"
       ],
       "group": "build",
       "problemMatcher": "$msCompile",
@@ -102,7 +104,8 @@
         "-SourceFile",
         "${file}",
         "-Configuration",
-        "Debug"
+        "Debug",
+        "-StandaloneFile"
       ],
       "group": "build",
       "problemMatcher": "$msCompile",
@@ -124,7 +127,8 @@
         "-SourceFile",
         "${file}",
         "-Configuration",
-        "Release"
+        "Release",
+        "-StandaloneFile"
       ],
       "group": "build",
       "problemMatcher": "$msCompile",
