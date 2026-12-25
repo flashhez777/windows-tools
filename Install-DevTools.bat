@@ -2,80 +2,84 @@
 setlocal EnableExtensions DisableDelayedExpansion
 title Flash Windows Dev Tools Installer
 
-rem Install Node.js LTS, FFmpeg and Python silently using Windows Package Manager.
-rem Run as administrator so package installers can install machine-wide when required.
+rem Installs or upgrades Node.js LTS, FFmpeg and Python using WinGet.
+rem WinGet/package installers request elevation only when required.
 
-fltmc >nul 2>&1
-if not "%errorlevel%"=="0" (
-    echo Requesting administrator privileges...
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
-    exit /b
-)
+set "LOG=%TEMP%\Flash-DevTools-Installer.log"
+echo.
+echo ============================================================
+echo   Flash Windows Developer Tools
+echo   Install missing tools and check for available updates
+echo ============================================================
+echo.
+echo Log: "%LOG%"
+echo.
 
-where.exe winget >nul 2>&1
+where.exe winget.exe >nul 2>&1
 if errorlevel 1 (
-    echo [ERROR] Windows Package Manager (winget) is not available.
-    echo Install or update App Installer from Microsoft Store, then run this script again.
+    echo [ERROR] WinGet is not installed or is not available in PATH.
+    echo Install or update Microsoft App Installer, then run this script again.
     pause
     exit /b 1
 )
 
-echo.
-echo [1/4] Installing Node.js LTS...
-winget install --id OpenJS.NodeJS.LTS --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-if errorlevel 1 goto :install_failed
+echo [1/5] Refreshing WinGet package sources...
+winget source update --disable-interactivity
+if errorlevel 1 (
+    echo [WARNING] Source refresh failed. Continuing with configured sources.
+)
 
 echo.
-echo [2/4] Installing FFmpeg...
-winget install --id Gyan.FFmpeg --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-if errorlevel 1 goto :install_failed
+echo [2/5] Checking for and installing/upgrading Node.js LTS...
+call :install_or_upgrade "OpenJS.NodeJS.LTS" "Node.js LTS"
+if errorlevel 1 goto :failed
 
 echo.
-echo [3/4] Installing Python 3.13...
-winget install --id Python.Python.3.13 --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-if errorlevel 1 goto :install_failed
+echo [3/5] Checking for and installing/upgrading FFmpeg...
+call :install_or_upgrade "Gyan.FFmpeg" "FFmpeg"
+if errorlevel 1 goto :failed
 
 echo.
-echo [4/4] Updating the current user's PATH...
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $dirs=@((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'),(Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313'),(Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\Scripts'),(Join-Path $env:ProgramFiles 'Python313'),(Join-Path $env:ProgramFiles 'Python313\Scripts'),(Join-Path $env:ProgramFiles 'FFmpeg\bin'),'C:\ffmpeg\bin'); $path=[Environment]::GetEnvironmentVariable('Path','User'); if($null -eq $path){$path=''}; foreach($dir in $dirs){if((Test-Path -LiteralPath $dir -PathType Container) -and (($path -split ';') -notcontains $dir)){$path=($path.TrimEnd(';')+';'+$dir).TrimStart(';')}}; [Environment]::SetEnvironmentVariable('Path',$path,'User'); Write-Host 'User PATH updated.'"
+echo [4/5] Checking for and installing/upgrading Python 3.13...
+call :install_or_upgrade "Python.Python.3.13" "Python 3.13"
+if errorlevel 1 goto :failed
+
+echo.
+echo [5/5] Discovering installed executable folders and updating user PATH...
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $candidates=[System.Collections.Generic.List[string]]::new(); $candidates.Add((Join-Path $env:ProgramFiles 'nodejs')); if($env:ProgramFilesx86){$candidates.Add((Join-Path $env:ProgramFilesx86 'nodejs'))}; $candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\nodejs')); $candidates.Add((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links')); $candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313')); $candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\Scripts')); $candidates.Add((Join-Path $env:ProgramFiles 'Python313')); $candidates.Add((Join-Path $env:ProgramFiles 'Python313\Scripts')); $candidates.Add((Join-Path $env:ProgramFiles 'FFmpeg\bin')); $candidates.Add('C:\ffmpeg\bin'); $wingetPackages=Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'; if(Test-Path -LiteralPath $wingetPackages){Get-ChildItem -LiteralPath $wingetPackages -Directory -ErrorAction SilentlyContinue | Where-Object {$_.Name -like 'Gyan.FFmpeg*'} | ForEach-Object {Get-ChildItem -LiteralPath $_.FullName -Filter ffmpeg.exe -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {$candidates.Add($_.DirectoryName)}}}; $userPath=[Environment]::GetEnvironmentVariable('Path','User'); $entries=@($userPath -split ';' | Where-Object {$_}); $seen=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); foreach($entry in $entries){[void]$seen.Add($entry.Trim().TrimEnd('\'))}; $added=0; foreach($dir in $candidates){if((Test-Path -LiteralPath $dir -PathType Container) -and $seen.Add($dir.TrimEnd('\'))){$entries+= $dir; $added++}}; [Environment]::SetEnvironmentVariable('Path',($entries -join ';'),'User'); $machinePath=[Environment]::GetEnvironmentVariable('Path','Machine'); $env:Path=(@($entries) + @($machinePath -split ';' | Where-Object {$_}) -join ';'); Write-Host ('User PATH updated. Added {0} directory/directories.' -f $added); foreach($name in @('node','npm','ffmpeg','python','py')){$cmd=Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1; if($cmd){Write-Host ('[FOUND] {0}: {1}' -f $name,$cmd.Source)}else{Write-Warning ('[NOT FOUND] {0} in this session; check PATH or the installer log.' -f $name)}}"
 if errorlevel 1 goto :path_failed
 
 echo.
-echo [OK] Installation commands completed.
-echo.
-echo Installed command checks (open a NEW terminal if a command is not found here):
-call :check node --version
-call :check npm --version
-call :check ffmpeg -version
-call :check python --version
-call :check py --version
-echo.
+echo [OK] Install/update steps completed.
 echo PATH changes apply to newly opened terminals and applications.
-echo If any tool is missing, check its installation in "winget list".
+echo Review "%LOG%" if a tool is not detected.
 echo.
 pause
 exit /b 0
 
-:check
-where.exe %1 >nul 2>&1
-if errorlevel 1 (
-    echo [NOT FOUND] %1
-) else (
-    echo [FOUND] %1
-    %* 2>nul
+:install_or_upgrade
+echo Updating package source and checking %~2...
+winget install --id "%~1" --exact --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --upgrade >>"%LOG%" 2>&1
+set "RESULT=%ERRORLEVEL%"
+if "%RESULT%"=="0" (
+    echo [OK] %~2 is installed and up to date, or was updated successfully.
+    exit /b 0
 )
-exit /b 0
+echo [ERROR] WinGet could not install/update %~2. Exit code: %RESULT%
+echo See "%LOG%" for details.
+exit /b 1
 
-:install_failed
+:failed
 echo.
-echo [ERROR] A package installation failed. Review the winget output above.
-echo No existing software was uninstalled or removed.
+echo [ERROR] An installation or update failed. Remaining steps were stopped.
+echo Log: "%LOG%"
 pause
 exit /b 1
 
 :path_failed
 echo.
-echo [ERROR] The user PATH could not be updated.
-echo The packages may already be installed; add their executable directories to PATH manually if needed.
+echo [ERROR] PATH discovery/update failed. See the PowerShell error above.
+echo Packages may already have been installed or updated.
+echo Log: "%LOG%"
 pause
 exit /b 1
