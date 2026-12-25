@@ -1,0 +1,147 @@
+[CmdletBinding()]
+param([string]$GamePath,[switch]$SkipBuildToolsInstall,[switch]$Sign)
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$Repo='flashhez777/windows-tools'
+$SourceCommit='8ed689eaf38fa9159362cfe04957728023c06f11'
+$RawRoot="https://raw.githubusercontent.com/$Repo/$SourceCommit/witcher3/FlashUHD-RenderFix"
+$WorkRoot=Join-Path $env:TEMP ("FlashUHD-RenderFix-"+[guid]::NewGuid().ToString('N'))
+$ProgramFilesX86=[Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
+
+function Find-VsWhere {
+    @("$ProgramFilesX86\Microsoft Visual Studio\Installer\vswhere.exe","$env:ProgramFiles\Microsoft Visual Studio\Installer\vswhere.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+function Find-GameInstall {
+    $paths=New-Object System.Collections.Generic.List[string]
+    $roots=@("$ProgramFilesX86\Steam","$env:ProgramFiles\Steam") | Where-Object { Test-Path $_ }
+    foreach($root in $roots) {
+        $paths.Add((Join-Path $root 'steamapps\common\The Witcher 3'))
+        $vdf=Join-Path $root 'steamapps\libraryfolders.vdf'
+        if(Test-Path $vdf) {
+            $raw=Get-Content $vdf -Raw
+            foreach($m in [regex]::Matches($raw,'"path"\s+"([^"]+)"')) {
+                $lib=$m.Groups[1].Value -replace '\\\\','\'
+                $paths.Add((Join-Path $lib 'steamapps\common\The Witcher 3'))
+            }
+        }
+    }
+    foreach($key in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')) {
+        Get-ItemProperty $key -ErrorAction SilentlyContinue | Where-Object {$_.DisplayName -match 'The Witcher 3' -and $_.InstallLocation} | ForEach-Object {$paths.Add($_.InstallLocation)}
+    }
+    $valid=@($paths | Select-Object -Unique | Where-Object {(Test-Path (Join-Path $_ 'bin\x64')) -or (Test-Path (Join-Path $_ 'bin\x64_dx12'))})
+    if($valid.Count -eq 1){return $valid[0]}
+    if($valid.Count -gt 1) {
+        for($i=0;$i -lt $valid.Count;$i++){Write-Host "[$i] $($valid[$i])"}
+        $n=Read-Host 'Select Witcher 3 installation number'
+        if($n -notmatch '^\d+$' -or [int]$n -ge $valid.Count){throw 'Invalid installation selection.'}
+        return $valid[[int]$n]
+    }
+    return $null
+}
+try {
+    $id=[Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal=New-Object Security.Principal.WindowsPrincipal($id)
+    if(-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        $args=@('-NoProfile','-ExecutionPolicy Bypass','-File',('"' + $PSCommandPath + '"'))
+        if($GamePath){$args+=@('-GamePath',('"' + $GamePath + '"'))}
+        if($SkipBuildToolsInstall){$args+='-SkipBuildToolsInstall'}
+        if($Sign){$args+='-Sign'}
+        Start-Process powershell.exe -Verb RunAs -ArgumentList ($args -join ' ')
+        return
+    }
+
+    Write-Host '==> Detecting The Witcher 3'
+    if(-not $GamePath){$GamePath=Find-GameInstall}
+    if(-not $GamePath){$GamePath=Read-Host 'Enter full Witcher 3 game directory'}
+    $GamePath=(Resolve-Path -LiteralPath $GamePath).Path
+    if(-not ((Test-Path (Join-Path $GamePath 'bin\x64')) -or (Test-Path (Join-Path $GamePath 'bin\x64_dx12')))){throw "Not a Witcher 3 directory: $GamePath"}
+
+    Write-Host '==> Checking Visual Studio C++ Build Tools'
+    $vswhere=Find-VsWhere
+    $vsPath=$null
+    if($vswhere){$vsPath=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath}
+    if(-not $vsPath) {
+        if($SkipBuildToolsInstall){throw 'MSVC C++ Build Tools missing; automatic installation disabled.'}
+        $winget=Get-Command winget.exe -ErrorAction SilentlyContinue
+        if(-not $winget){throw 'winget not found. Install Visual Studio 2022 Build Tools with Desktop development with C++, then rerun.'}
+        Write-Host '==> Installing Visual Studio 2022 Build Tools and recommended Windows SDK (large download)'
+        & $winget.Source install --id Microsoft.VisualStudio.2022.BuildTools --exact --silent --accept-package-agreements --accept-source-agreements --override '--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
+        if($LASTEXITCODE -ne 0){throw "Build Tools installation failed: $LASTEXITCODE"}
+        $until=(Get-Date).AddMinutes(12)
+        do {
+            Start-Sleep 10
+            $vswhere=Find-VsWhere
+            if($vswhere){$vsPath=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath}
+        } while(-not $vsPath -and (Get-Date) -lt $until)
+        if(-not $vsPath){throw 'MSVC was not detected after installation. Reboot if requested, then rerun.'}
+    }
+
+    Write-Host '==> Downloading four source files individually; no ZIP is used'
+    $files=@('scripts/Build.ps1','src/Managed/Program.cs','src/Native/FlashUHDNative.cpp','src/Native/FlashUHDNative.vcxproj')
+    foreach($rel in $files) {
+        $dest=Join-Path $WorkRoot $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+        Invoke-WebRequest -Uri "$RawRoot/$rel" -OutFile $dest -UseBasicParsing
+        if(-not (Test-Path $dest) -or (Get-Item $dest).Length -eq 0){throw "Download failed: $rel"}
+    }
+
+    $doSign=$false
+    if($Sign -or ($env:FLASH_SIGN_PFX -and $env:FLASH_SIGN_PASSWORD)) {
+        if(-not $env:FLASH_SIGN_PFX){$env:FLASH_SIGN_PFX=Read-Host 'Path to your trusted code-signing PFX'}
+        if(-not (Test-Path -LiteralPath $env:FLASH_SIGN_PFX)){throw 'PFX file not found.'}
+        if(-not $env:FLASH_SIGN_PASSWORD) {
+            $secure=Read-Host 'PFX password (hidden)' -AsSecureString
+            $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+            try{$env:FLASH_SIGN_PASSWORD=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)}
+            finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)}
+        }
+        $doSign=$true
+    }
+
+    Write-Host '==> Building Release binaries with MSBuild and inbox .NET Framework csc.exe'
+    $build=Join-Path $WorkRoot 'scripts\Build.ps1'
+    if($doSign){& $build -Configuration Release -Sign}else{& $build -Configuration Release}
+    if($LASTEXITCODE -ne 0){throw "Build failed: $LASTEXITCODE"}
+    $dist=Join-Path $WorkRoot 'dist'
+    $bins=@((Join-Path $dist 'FlashUHDDetector.exe'),(Join-Path $dist 'FlashUHDNative.exe'))
+    foreach($bin in $bins){if(-not (Test-Path $bin)){throw "Build output missing: $bin"}}
+
+    Write-Host '==> Copying diagnostic binaries into a dedicated game subfolder'
+    $target=Join-Path $GamePath 'FlashUHD-RenderFix'
+    New-Item -ItemType Directory -Force -Path $target | Out-Null
+    foreach($bin in $bins){Copy-Item -LiteralPath $bin -Destination $target -Force}
+    @'
+@echo off
+setlocal
+cd /d "%~dp0"
+FlashUHDDetector.exe
+if errorlevel 1 echo Hardware detector reported an error.
+FlashUHDNative.exe --report "%~dp0FlashUHD-report.txt"
+echo Report saved to "%~dp0FlashUHD-report.txt"
+pause
+'@ | Set-Content -LiteralPath (Join-Path $target 'Run-Diagnostics.cmd') -Encoding ASCII
+
+    if($doSign) {
+        Write-Host '==> Verifying installed Authenticode signatures'
+        foreach($bin in $bins) {
+            $installed=Join-Path $target (Split-Path $bin -Leaf)
+            $sig=Get-AuthenticodeSignature -FilePath $installed
+            if($sig.Status -ne 'Valid'){throw "Signature verification failed: $installed ($($sig.Status))"}
+            Write-Host "$($sig.Status): $($sig.SignerCertificate.Subject)"
+        }
+    } else {Write-Warning 'No trusted PFX supplied. Output is unsigned; no untrusted certificate was generated or installed.'}
+
+    Write-Host ''
+    Write-Host 'INSTALLATION VERIFIED' -ForegroundColor Green
+    Write-Host "Game: $GamePath"
+    Write-Host "Files: $target"
+    Write-Host "Run: $target\Run-Diagnostics.cmd"
+    Write-Host 'No game executable, graphics DLL, registry setting, or driver setting was changed.'
+    Write-Host 'This package is diagnostic-only, not a graphics compatibility shim.'
+}
+catch {Write-Error $_;exit 1}
+finally {
+    if($env:FLASH_SIGN_PASSWORD){Remove-Item Env:\FLASH_SIGN_PASSWORD -ErrorAction SilentlyContinue}
+    if(Test-Path $WorkRoot){Remove-Item -LiteralPath $WorkRoot -Recurse -Force -ErrorAction SilentlyContinue}
+}
