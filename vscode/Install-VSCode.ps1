@@ -117,31 +117,44 @@ function Install-BuildTools {
         return
     }
 
-    $bootstrapper = Join-Path $env:TEMP 'vs_BuildTools.exe'
-    Write-Log 'Downloading Visual Studio 2022 Build Tools from Microsoft.'
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vs_BuildTools.exe' -OutFile $bootstrapper
-    Assert-MicrosoftSignature -Path $bootstrapper
-
-    $arguments = @(
-        '--quiet','--wait','--norestart',
-        '--add','Microsoft.VisualStudio.Workload.VCTools',
-        '--add','Microsoft.VisualStudio.Workload.ManagedDesktopBuildTools',
-        '--add','Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
-        '--add','Microsoft.Net.Component.4.8.SDK',
-        '--add','Microsoft.Net.Component.4.8.TargetingPack',
-        '--includeRecommended'
-    )
     $existing = Get-VSBuildToolsPath
     if ($existing) {
-        Write-Log ('Adding missing development components to {0}.' -f $existing)
-        $arguments += @('--installPath',('"' + $existing + '"'))
+        $vswhere = Get-VSWherePath
+        $setupExe = Join-Path (Split-Path -Parent $vswhere) 'setup.exe'
+        if (-not (Test-Path -LiteralPath $setupExe)) { throw ('Visual Studio Installer setup.exe was not found: {0}' -f $setupExe) }
+        Write-Log ('Adding missing development components to the existing Build Tools instance at {0}.' -f $existing)
+        $installerPath = $setupExe
+        $arguments = @(
+            'modify','--installPath',('"' + $existing + '"'),
+            '--quiet','--wait','--norestart',
+            '--add','Microsoft.VisualStudio.Workload.VCTools',
+            '--add','Microsoft.VisualStudio.Workload.ManagedDesktopBuildTools',
+            '--add','Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+            '--add','Microsoft.Net.Component.4.8.SDK',
+            '--add','Microsoft.Net.Component.4.8.TargetingPack',
+            '--includeRecommended'
+        )
     }
     else {
+        $bootstrapper = Join-Path $env:TEMP 'vs_BuildTools.exe'
+        Write-Log 'Downloading Visual Studio 2022 Build Tools from Microsoft.'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vs_BuildTools.exe' -OutFile $bootstrapper
+        Assert-MicrosoftSignature -Path $bootstrapper
+        $installerPath = $bootstrapper
+        $arguments = @(
+            '--quiet','--wait','--norestart',
+            '--add','Microsoft.VisualStudio.Workload.VCTools',
+            '--add','Microsoft.VisualStudio.Workload.ManagedDesktopBuildTools',
+            '--add','Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+            '--add','Microsoft.Net.Component.4.8.SDK',
+            '--add','Microsoft.Net.Component.4.8.TargetingPack',
+            '--includeRecommended'
+        )
         Write-Log 'Installing Visual Studio 2022 Build Tools with C++ and .NET Framework workloads.'
     }
 
     Write-Log 'UAC approval is required for the machine-wide Build Tools installation.'
-    $process = Start-Process -FilePath $bootstrapper -ArgumentList $arguments -Verb RunAs -Wait -PassThru
+    $process = Start-Process -FilePath $installerPath -ArgumentList $arguments -Verb RunAs -Wait -PassThru
     if ($process.ExitCode -notin @(0,3010)) { throw ('Build Tools setup failed with exit code {0}.' -f $process.ExitCode) }
     if ($process.ExitCode -eq 3010) { Write-Log 'A restart is requested by setup; Windows will not be restarted automatically.' 'WARN' }
     if (-not (Test-BuildToolsReady)) { throw 'Build Tools returned success, but required compiler/reference components were not found.' }
