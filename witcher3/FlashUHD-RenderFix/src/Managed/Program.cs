@@ -1,6 +1,5 @@
 using System;
 using System.Management;
-using System.Runtime.InteropServices;
 
 internal static class Program
 {
@@ -11,7 +10,7 @@ internal static class Program
         Console.WriteLine("OS: " + Environment.OSVersion);
         Console.WriteLine("64-bit OS: " + Environment.Is64BitOperatingSystem);
         Console.WriteLine("64-bit process: " + Environment.Is64BitProcess);
-        Console.WriteLine("Framework: " + RuntimeInformation.FrameworkDescription);
+        Console.WriteLine(".NET runtime version: " + Environment.Version);
         Console.WriteLine();
 
         try
