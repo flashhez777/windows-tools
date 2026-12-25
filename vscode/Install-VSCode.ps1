@@ -48,7 +48,14 @@ function Add-FlashUserPath {
 function Refresh-ProcessPath {
     $machine=[Environment]::GetEnvironmentVariable('Path',[System.EnvironmentVariableTarget]::Machine)
     $user=[Environment]::GetEnvironmentVariable('Path',[System.EnvironmentVariableTarget]::User)
-    $env:Path=(@($machine,$user,$env:Path)|Where-Object{$_})-join ';'
+    $entries=@()
+    foreach($source in @($machine,$user,$env:Path)){
+        foreach($entry in ($source -split ';')){
+            $value=$entry.Trim()
+            if($value -and $entries -notcontains $value){$entries+=$value}
+        }
+    }
+    $env:Path=$entries -join ';'
 }
 function Ensure-NuGetCli {
     $directory=Join-Path $env:LOCALAPPDATA 'Flash\Tools\NuGet'
@@ -71,8 +78,10 @@ function Get-GitHubAssetUri {
 }
 function Install-FlashMsi {
     param([string]$Path)
+    $systemDirectory=Join-Path $env:WINDIR 'System32'
+    if([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess){$systemDirectory=Join-Path $env:WINDIR 'Sysnative'}
     $quoted='"'+$Path+'"'
-    $process=Start-Process -FilePath (Join-Path $env:WINDIR 'System32\msiexec.exe') -ArgumentList @('/i',$quoted,'/qn','/norestart') -Verb RunAs -Wait -PassThru
+    $process=Start-Process -FilePath (Join-Path $systemDirectory 'msiexec.exe') -ArgumentList @('/i',$quoted,'/qn','/norestart') -Verb RunAs -Wait -PassThru
     if($process.ExitCode -notin @(0,3010)){throw ('MSI installation failed with exit code {0}.' -f $process.ExitCode)}
 }
 function Test-ToolchainCommand {
@@ -110,17 +119,22 @@ function Install-LanguageToolchainFallback {
             if($p.ExitCode -notin @(0,3010)){throw ('Git installer exit: {0}' -f $p.ExitCode)}
         }
         'Microsoft.PowerShell' {
-            $uri=Get-GitHubAssetUri 'PowerShell/PowerShell' '^PowerShell-.*-win-x64\.msi$'
-            $file=Join-Path $downloads 'PowerShell-win-x64.msi'
+            $uri=Get-GitHubAssetUri 'PowerShell/PowerShell' '^PowerShell-.*-win-x64\.zip$'
+            $file=Join-Path $downloads 'PowerShell-win-x64.zip'
             Invoke-FlashDownload $uri $file|Out-Null
-            Install-FlashMsi $file
+            $directory=Join-Path $programs 'PowerShell'
+            New-Item -ItemType Directory -Path $directory -Force|Out-Null
+            Expand-Archive $file $directory -Force
+            if(-not(Test-Path -LiteralPath (Join-Path $directory 'pwsh.exe'))){throw 'pwsh.exe missing from official PowerShell release archive.'}
+            Add-FlashUserPath $directory
         }
         'Microsoft.DotNet.SDK.10' {
             $scriptFile=Join-Path $downloads 'dotnet-install.ps1'
             Invoke-FlashDownload 'https://dot.net/v1/dotnet-install.ps1' $scriptFile|Out-Null
             $directory=Join-Path $programs 'dotnet'
+            Assert-MicrosoftSignature -Path $scriptFile
             & $scriptFile -Channel '10.0' -InstallDir $directory -NoPath
-            if($LASTEXITCODE -ne 0){throw 'dotnet-install.ps1 failed.'}
+            if(-not(Test-Path -LiteralPath (Join-Path $directory 'dotnet.exe'))){throw 'dotnet-install.ps1 completed without producing dotnet.exe.'}
             [Environment]::SetEnvironmentVariable('DOTNET_ROOT',$directory,[System.EnvironmentVariableTarget]::User)
             $env:DOTNET_ROOT=$directory
             Add-FlashUserPath $directory
@@ -160,7 +174,7 @@ function Install-LanguageToolchainFallback {
             $index=Join-Path $downloads 'go-index.json'
             Invoke-FlashDownload 'https://go.dev/dl/?mode=json' $index|Out-Null
             $release=@(Get-Content $index -Raw|ConvertFrom-Json)|Where-Object{$_.stable}|Select-Object -First 1
-            $package=$release.files|Where-Object{$_.os -eq 'windows' -and $_.arch -eq 'amd64' -and $_.kind -eq 'msi'}|Select-Object -First 1
+            $package=$release.files|Where-Object{$_.os -eq 'windows' -and $_.arch -eq 'amd64' -and $_.kind -eq 'installer' -and $_.filename -like '*.msi'}|Select-Object -First 1
             if(-not $package){throw 'Go Windows amd64 MSI missing from official index.'}
             $file=Join-Path $downloads $package.filename
             Invoke-FlashDownload ('https://go.dev/dl/{0}' -f $package.filename) $file|Out-Null
