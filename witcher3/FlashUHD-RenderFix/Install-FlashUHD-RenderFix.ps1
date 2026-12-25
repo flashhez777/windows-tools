@@ -8,6 +8,13 @@ $RawRoot="https://raw.githubusercontent.com/$Repo/$SourceCommit/witcher3/FlashUH
 $WorkRoot=Join-Path $env:TEMP ("FlashUHD-RenderFix-"+[guid]::NewGuid().ToString('N'))
 $ProgramFilesX86=[Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
 
+function Normalize-GamePath([string]$Path) {
+    if([string]::IsNullOrWhiteSpace($Path)){return $Path}
+    # Accept paths pasted with surrounding single/double quotes from PowerShell or Explorer.
+    $Path=[Environment]::ExpandEnvironmentVariables($Path.Trim())
+    $Path=$Path.Trim([char]34).Trim([char]39).Trim()
+    return $Path
+}
 function Find-VsWhere {
     @("$ProgramFilesX86\Microsoft Visual Studio\Installer\vswhere.exe","$env:ProgramFiles\Microsoft Visual Studio\Installer\vswhere.exe") |
         Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -54,6 +61,8 @@ try {
     Write-Host '==> Detecting The Witcher 3'
     if(-not $GamePath){$GamePath=Find-GameInstall}
     if(-not $GamePath){$GamePath=Read-Host 'Enter full Witcher 3 game directory'}
+    $GamePath=Normalize-GamePath $GamePath
+    if(-not (Test-Path -LiteralPath $GamePath -PathType Container)){throw "Game directory does not exist or its drive is unavailable: $GamePath"}
     $GamePath=(Resolve-Path -LiteralPath $GamePath).Path
     if(-not ((Test-Path (Join-Path $GamePath 'bin\x64')) -or (Test-Path (Join-Path $GamePath 'bin\x64_dx12')))){throw "Not a Witcher 3 directory: $GamePath"}
 
