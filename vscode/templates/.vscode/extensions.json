@@ -1,0 +1,20 @@
+{
+  "recommendations": [
+    "ms-dotnettools.csharp",
+    "ms-vscode.cpptools",
+    "ms-python.python",
+    "ms-python.vscode-pylance",
+    "dbaeumer.vscode-eslint",
+    "esbenp.prettier-vscode",
+    "ms-vscode.PowerShell",
+    "eamodio.gitlens",
+    "redhat.java",
+    "golang.go",
+    "rust-lang.rust-analyzer",
+    "ms-azuretools.vscode-docker",
+    "redhat.vscode-yaml",
+    "ms-vscode.cmake-tools",
+    "ms-toolsai.jupyter",
+    "EditorConfig.EditorConfig"
+  ]
+}
