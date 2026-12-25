@@ -1,0 +1,62 @@
+FLASH INTEL GRAPHICS COMMAND CENTER — UHD 610 COLOR PROFILE
+============================================================
+
+Purpose
+-------
+A restrained, NVIDIA-style desktop color tune for Intel UHD Graphics 610.
+This is a manual reference profile. Intel Graphics Command Center (IGCC)
+does not expose a universal, supported import format for these values, so
+this file does not claim to apply settings automatically.
+
+YOUR CURRENT SETTINGS
+---------------------
+Hue:        9
+Saturation: 100
+
+RECOMMENDED STARTING PROFILE
+----------------------------
+Brightness: 0
+Contrast:   52
+Gamma:      1.00 (neutral, if a gamma control is available)
+Hue:        9
+Saturation: 100 (keep your current value)
+
+RGB CHANNEL BASELINE
+--------------------
+If your IGCC version or display driver exposes separate R/G/B controls,
+start with identical values for every channel:
+
+                 RED     GREEN     BLUE
+Brightness:       0        0         0
+Contrast:        50       50        50
+
+Do not independently boost one channel unless the display has a measured
+color cast. Unequal RGB adjustments can introduce tint and grayscale
+tracking errors. If IGCC does not show per-channel controls, skip this
+section; do not substitute Windows registry edits or undocumented driver
+keys.
+
+TUNING ORDER
+------------
+1. Set the display to its native resolution and preferred refresh rate.
+2. Disable Night light, HDR (unless calibrated for HDR), and third-party
+   color filters while tuning.
+3. Set brightness to 0 and contrast to 52 as the initial IGCC baseline.
+4. Keep Hue 9 and Saturation 100 as requested.
+5. Check near-black shadow detail, white highlight detail, neutral grays,
+   skin tones, and saturated red/green/blue test patches.
+6. If whites lose detail or bright areas look harsh, return contrast to 50.
+   If the image looks washed out, do not immediately raise saturation:
+   first verify the monitor's own picture mode and RGB range.
+7. Save a monitor/driver profile if your display software supports it.
+
+IMPORTANT
+---------
+These are starting values, not a hardware-calibrated result. The visible
+effect depends on the panel, monitor OSD, driver version, color range, and
+current display mode. Brightness 0 means neutral/no driver offset; it does
+not mean the monitor backlight should be set to zero.
+
+For a more accurate result, calibrate against the actual display using a
+hardware colorimeter. Do not expect IGCC controls to match NVIDIA sliders
+numerically: the vendors use different control ranges and processing paths.
