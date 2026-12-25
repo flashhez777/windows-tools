@@ -1,0 +1,27 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Flash: Launch C# file (Debug)",
+      "type": "clr",
+      "request": "launch",
+      "program": "${fileDirname}\\bin\\Debug\\${fileBasenameNoExtension}.exe",
+      "args": [],
+      "cwd": "${fileDirname}",
+      "console": "internalConsole",
+      "stopAtEntry": false,
+      "preLaunchTask": "Flash: Build C# file (Debug)"
+    },
+    {
+      "name": "Flash: Launch C/C++ file (Debug)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${fileDirname}\\bin\\Debug\\${fileBasenameNoExtension}.exe",
+      "args": [],
+      "cwd": "${fileDirname}",
+      "stopAtEntry": false,
+      "externalConsole": false,
+      "preLaunchTask": "Flash: Build C/C++ file (Debug)"
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+[CmdletBinding()]
+param(
+    [string]$SourceFile,
+    [string]$ProjectPath,
+    [ValidateSet('Debug','Release')][string]$Configuration = 'Debug'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Get-VSInstallPath {
+    $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+    $vswhere = Join-Path $pf86 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (-not (Test-Path -LiteralPath $vswhere)) { return $null }
+    $result = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath
+    if ($LASTEXITCODE -ne 0 -or -not $result) { return $null }
+    return ($result | Select-Object -First 1).Trim()
+}
+
+function Find-ProjectFile {
+    param([string]$StartPath, [string[]]$Patterns)
+
+    if (-not (Test-Path -LiteralPath $StartPath)) { throw ('Project/source path not found: {0}' -f $StartPath) }
+    $item = Get-Item -LiteralPath $StartPath
+    $directory = if ($item.PSIsContainer) { $item } else { $item.Directory }
+    while ($directory) {
+        foreach ($pattern in $Patterns) {
+            $matches = @(Get-ChildItem -LiteralPath $directory.FullName -Filter $pattern -File -ErrorAction SilentlyContinue)
+            if ($matches.Count -gt 1) {
+                throw ('Multiple {0} files found in {1}. Build from a directory containing one unambiguous solution/project.' -f $pattern,$directory.FullName)
+            }
+            if ($matches.Count -eq 1) { return $matches[0].FullName }
+        }
+        $directory = $directory.Parent
+    }
+    return $null
+}
+
+function Invoke-MSBuild {
+    param([string]$ProjectFile, [string]$BuildConfiguration)
+    $vs = Get-VSInstallPath
+    if (-not $vs) { throw 'Visual Studio MSBuild was not found. Run the VS Code installer with Build Tools enabled.' }
+    $msbuild = Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe'
+    if (-not (Test-Path -LiteralPath $msbuild)) { throw ('MSBuild executable not found: {0}' -f $msbuild) }
+    Write-Host ('Building project with MSBuild: {0}' -f $ProjectFile)
+    & $msbuild $ProjectFile '/m' '/t:Build' ('/p:Configuration={0}' -f $BuildConfiguration) '/verbosity:minimal'
+    if ($LASTEXITCODE -ne 0) { throw ('MSBuild failed with exit code {0}.' -f $LASTEXITCODE) }
+}
+
+if ([string]::IsNullOrWhiteSpace($SourceFile) -and [string]::IsNullOrWhiteSpace($ProjectPath)) {
+    throw 'Pass -SourceFile for a standalone .cs file or -ProjectPath for a solution/project workspace.'
+}
+
+$searchPath = if ($ProjectPath) { $ProjectPath } else { $SourceFile }
+$project = Find-ProjectFile -StartPath $searchPath -Patterns @('*.sln','*.csproj')
+if ($project) {
+    Invoke-MSBuild -ProjectFile $project -BuildConfiguration $Configuration
+    exit 0
+}
+if ($ProjectPath) {
+    throw ('No .sln or .csproj was found in {0} or its parent directories.' -f $ProjectPath)
+}
+if (-not (Test-Path -LiteralPath $SourceFile -PathType Leaf)) { throw ('Source file not found: {0}' -f $SourceFile) }
+if ([IO.Path]::GetExtension($SourceFile) -ine '.cs') { throw 'The C# standalone task only accepts .cs source files. Use the C/C++ task for native source files.' }
+
+$vs = Get-VSInstallPath
+if (-not $vs) { throw 'Visual Studio Build Tools/MSBuild not found. Install Build Tools with the windows-tools VS Code installer.' }
+$csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
+if (-not (Test-Path -LiteralPath $csc)) { throw ('Roslyn csc.exe was not found: {0}' -f $csc) }
+
+$pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+$referenceRoot = Join-Path $pf86 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'
+if (-not (Test-Path -LiteralPath (Join-Path $referenceRoot 'mscorlib.dll'))) {
+    throw ('The .NET Framework 4.8 reference assemblies are missing: {0}. Rerun the installer with Build Tools enabled.' -f $referenceRoot)
+}
+
+$source = (Resolve-Path -LiteralPath $SourceFile).Path
+$sourceDirectory = Split-Path -Parent $source
+$baseName = [IO.Path]::GetFileNameWithoutExtension($source)
+$outputDirectory = Join-Path $sourceDirectory ('bin\' + $Configuration)
+New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
+$outputExe = Join-Path $outputDirectory ($baseName + '.exe')
+$outputPdb = Join-Path $outputDirectory ($baseName + '.pdb')
+
+$referenceNames = @(
+    'mscorlib.dll','System.dll','System.Core.dll','System.Data.dll',
+    'System.Drawing.dll','System.Windows.Forms.dll','System.Xml.dll',
+    'System.Xml.Linq.dll','System.Net.Http.dll','Microsoft.CSharp.dll',
+    'System.Runtime.Serialization.dll','System.Configuration.dll'
+)
+$arguments = @('/nologo','/target:exe','/langversion:latest','/warn:4')
+foreach ($referenceName in $referenceNames) {
+    $reference = Join-Path $referenceRoot $referenceName
+    if (Test-Path -LiteralPath $reference) { $arguments += ('/reference:' + $reference) }
+}
+$arguments += ('/out:' + $outputExe)
+
+if ($Configuration -eq 'Debug') {
+    $arguments += @('/debug:full',('/pdb:' + $outputPdb),'/optimize-','/define:DEBUG;TRACE')
+}
+else {
+    $arguments += @('/debug-','/optimize+','/define:TRACE')
+}
+$arguments += $source
+
+Write-Host ('C# compiler: {0}' -f $csc)
+Write-Host ('.NET Framework references: {0}' -f $referenceRoot)
+Write-Host ('Configuration: {0}' -f $Configuration)
+& $csc @arguments
+if ($LASTEXITCODE -ne 0) { throw ('csc.exe failed with exit code {0}.' -f $LASTEXITCODE) }
+Write-Host ('Build succeeded: {0}' -f $outputExe)

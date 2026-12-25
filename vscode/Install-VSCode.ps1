@@ -1,0 +1,276 @@
+[CmdletBinding()]
+param(
+    [switch]$SkipBuildTools,
+    [switch]$SkipExtensions,
+    [switch]$NoLaunch,
+    [switch]$NoFileAssociations,
+    [switch]$NoContextMenu
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$script:LogPath = Join-Path $env:TEMP 'Flash-VSCode-Installer.log'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+function Write-Log {
+    param([string]$Message, [ValidateSet('INFO','WARN','ERROR')][string]$Level = 'INFO')
+    $line = '[{0}] [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
+    Write-Host $line
+    Add-Content -LiteralPath $script:LogPath -Value $line -Encoding UTF8
+}
+
+function Assert-SupportedWindows {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem
+    $arch = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITEW6432')
+    if ([string]::IsNullOrWhiteSpace($arch)) { $arch = $env:PROCESSOR_ARCHITECTURE }
+    if ($arch -ne 'AMD64') { throw ('Unsupported architecture: {0}. This installer requires Windows x64.' -f $arch) }
+    if ($os.Caption -notmatch 'Windows 10|Windows 11') { throw ('Unsupported operating system: {0}' -f $os.Caption) }
+    Write-Log ('Detected {0} ({1}).' -f $os.Caption, $arch)
+}
+
+function Get-WingetPath {
+    $cmd = Get-Command winget.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $candidate = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+    if (Test-Path -LiteralPath $candidate) { return $candidate }
+    return $null
+}
+
+function Assert-MicrosoftSignature {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $signature = Get-AuthenticodeSignature -FilePath $Path
+    if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
+        throw ('Downloaded executable has no valid Authenticode signature: {0}' -f $Path)
+    }
+    if ($signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+        throw ('Unexpected executable publisher: {0}' -f $signature.SignerCertificate.Subject)
+    }
+    Write-Log ('Authenticode publisher verified: {0}' -f $signature.SignerCertificate.Subject)
+}
+
+function Install-VSCode {
+    $codeCandidates = @(
+        (Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code\Code.exe'),
+        (Join-Path $env:ProgramFiles 'Microsoft VS Code\Code.exe')
+    )
+    $codeExe = $codeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+
+    if (-not $codeExe) {
+        $winget = Get-WingetPath
+        if ($winget) {
+            Write-Log 'Installing Visual Studio Code stable through winget.'
+            & $winget install --id Microsoft.VisualStudioCode --exact --scope user --silent --accept-package-agreements --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) { Write-Log ('winget exit code {0}; trying Microsoft installer.' -f $LASTEXITCODE) 'WARN' }
+            $codeExe = $codeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        }
+        if (-not $codeExe) {
+            $installer = Join-Path $env:TEMP 'VSCodeUserSetup-x64.exe'
+            Write-Log 'Downloading current stable VS Code user installer from Microsoft.'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://update.code.visualstudio.com/latest/win32-x64-user/stable' -OutFile $installer
+            Assert-MicrosoftSignature -Path $installer
+            $process = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/NORESTART','/MERGETASKS=addtopath,!runcode') -Wait -PassThru
+            if ($process.ExitCode -notin @(0,3010)) { throw ('VS Code installer failed with exit code {0}.' -f $process.ExitCode) }
+            $codeExe = $codeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        }
+    }
+    if (-not $codeExe) { throw 'VS Code was not found after installation.' }
+    Write-Log ('VS Code executable: {0}' -f $codeExe)
+    return $codeExe
+}
+
+function Get-VSWherePath {
+    $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+    $candidate = Join-Path $pf86 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $candidate) { return $candidate }
+    return $null
+}
+
+function Get-VisualStudioPath {
+    $vswhere = Get-VSWherePath
+    if (-not $vswhere) { return $null }
+    $found = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ($LASTEXITCODE -ne 0 -or -not $found) { return $null }
+    return ($found | Select-Object -First 1).Trim()
+}
+
+function Get-VSBuildToolsPath {
+    $vswhere = Get-VSWherePath
+    if (-not $vswhere) { return $null }
+    $found = & $vswhere -latest -products Microsoft.VisualStudio.Product.BuildTools -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ($LASTEXITCODE -ne 0 -or -not $found) { return $null }
+    return ($found | Select-Object -First 1).Trim()
+}
+
+function Test-BuildToolsReady {
+    $vs = Get-VisualStudioPath
+    if (-not $vs) { return $false }
+    $cl = Get-ChildItem -LiteralPath (Join-Path $vs 'VC\Tools\MSVC') -Filter cl.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $msbuild = Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe'
+    $csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
+    $refs = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'
+    return ([bool]$cl -and (Test-Path -LiteralPath $msbuild) -and (Test-Path -LiteralPath $csc) -and (Test-Path -LiteralPath $refs))
+}
+
+function Install-BuildTools {
+    if (Test-BuildToolsReady) {
+        Write-Log 'MSVC, MSBuild, Roslyn csc.exe, and .NET Framework 4.8 references already exist.'
+        return
+    }
+
+    $bootstrapper = Join-Path $env:TEMP 'vs_BuildTools.exe'
+    Write-Log 'Downloading Visual Studio 2022 Build Tools from Microsoft.'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vs_BuildTools.exe' -OutFile $bootstrapper
+    Assert-MicrosoftSignature -Path $bootstrapper
+
+    $arguments = @(
+        '--quiet','--wait','--norestart',
+        '--add','Microsoft.VisualStudio.Workload.VCTools',
+        '--add','Microsoft.VisualStudio.Workload.ManagedDesktopBuildTools',
+        '--add','Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+        '--add','Microsoft.Net.Component.4.8.SDK',
+        '--add','Microsoft.Net.Component.4.8.TargetingPack',
+        '--includeRecommended'
+    )
+    $existing = Get-VSBuildToolsPath
+    if ($existing) {
+        Write-Log ('Adding missing development components to {0}.' -f $existing)
+        $arguments += @('--installPath',('"' + $existing + '"'))
+    }
+    else {
+        Write-Log 'Installing Visual Studio 2022 Build Tools with C++ and .NET Framework workloads.'
+    }
+
+    Write-Log 'UAC approval is required for the machine-wide Build Tools installation.'
+    $process = Start-Process -FilePath $bootstrapper -ArgumentList $arguments -Verb RunAs -Wait -PassThru
+    if ($process.ExitCode -notin @(0,3010)) { throw ('Build Tools setup failed with exit code {0}.' -f $process.ExitCode) }
+    if ($process.ExitCode -eq 3010) { Write-Log 'A restart is requested by setup; Windows will not be restarted automatically.' 'WARN' }
+    if (-not (Test-BuildToolsReady)) { throw 'Build Tools returned success, but required compiler/reference components were not found.' }
+    Write-Log 'MSVC, MSBuild, Roslyn csc.exe, and .NET Framework 4.8 references verified.'
+}
+
+function Set-VSCodeUserSettings {
+    $settingsPath = Join-Path $env:APPDATA 'Code\User\settings.json'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $settingsPath) -Force | Out-Null
+    $settings = [ordered]@{}
+    if (Test-Path -LiteralPath $settingsPath) {
+        try {
+            $existing = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($p in $existing.PSObject.Properties) { $settings[$p.Name] = $p.Value }
+        }
+        catch {
+            $backup = $settingsPath + '.flash-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+            Copy-Item -LiteralPath $settingsPath -Destination $backup
+            Write-Log ('Invalid existing settings JSON preserved at {0}.' -f $backup) 'WARN'
+            $settings = [ordered]@{}
+        }
+    }
+
+    $defaults = [ordered]@{
+        'editor.formatOnSave' = $true
+        'editor.minimap.enabled' = $false
+        'editor.bracketPairColorization.enabled' = $true
+        'editor.guides.bracketPairs' = $true
+        'editor.renderWhitespace' = 'selection'
+        'editor.tabSize' = 4
+        'editor.detectIndentation' = $true
+        'files.autoSave' = 'off'
+        'files.insertFinalNewline' = $true
+        'explorer.confirmDelete' = $true
+        'terminal.integrated.defaultProfile.windows' = 'Windows PowerShell'
+        'terminal.integrated.scrollback' = 10000
+        'dotnet.server.useOmnisharp' = $true
+        'omnisharp.useModernNet' = $true
+        'omnisharp.enableRoslynAnalyzers' = $true
+        'C_Cpp.default.cStandard' = 'c17'
+        'C_Cpp.default.cppStandard' = 'c++20'
+        'C_Cpp.default.intelliSenseMode' = 'windows-msvc-x64'
+        'C_Cpp.default.includePath' = @(('$' + '{workspaceFolder}/**'))
+        'python.analysis.typeCheckingMode' = 'basic'
+        'python.terminal.activateEnvironment' = $true
+        'git.autofetch' = $true
+        'editor.unicodeHighlight.ambiguousCharacters' = $false
+        'workbench.startupEditor' = 'welcomePage'
+        'extensions.ignoreRecommendations' = $false
+        'files.associations' = @{
+            '*.cs' = 'csharp'; '*.csx' = 'csharp'
+            '*.c' = 'c'; '*.h' = 'c'
+            '*.cc' = 'cpp'; '*.cpp' = 'cpp'; '*.cxx' = 'cpp'
+            '*.hpp' = 'cpp'; '*.hxx' = 'cpp'
+            '*.vcxproj' = 'xml'; '*.props' = 'xml'; '*.targets' = 'xml'
+            '*.sln' = 'solution'
+            '*.ps1' = 'powershell'; '*.psm1' = 'powershell'; '*.psd1' = 'powershell'
+        }
+    }
+    foreach ($key in $defaults.Keys) { $settings[$key] = $defaults[$key] }
+    $settings | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+    Write-Log ('VS Code user settings merged: {0}' -f $settingsPath)
+}
+
+function Install-VSCodeExtensions {
+    param([string]$CodeExe)
+    $extensions = @(
+        'ms-dotnettools.csharp','ms-vscode.cpptools',
+        'ms-python.python','ms-python.vscode-pylance','ms-python.debugpy','ms-python.black-formatter','ms-python.isort',
+        'dbaeumer.vscode-eslint','esbenp.prettier-vscode','VisualStudioExptTeam.vscodeintellicode',
+        'eamodio.gitlens','github.vscode-pull-request-github','github.vscode-github-actions','mhutchie.git-graph',
+        'ms-vscode.PowerShell','redhat.java','vscjava.vscode-java-pack',
+        'golang.go','rust-lang.rust-analyzer','vadimcn.vscode-lldb','hashicorp.terraform',
+        'redhat.vscode-yaml','redhat.vscode-xml','tamasfe.even-better-toml',
+        'ms-azuretools.vscode-docker','ms-vscode-remote.remote-containers','ms-vscode-remote.remote-ssh','ms-vscode-remote.remote-wsl',
+        'ms-vscode.makefile-tools','twxs.cmake','ms-vscode.cmake-tools',
+        'streetsidesoftware.code-spell-checker','yzhang.markdown-all-in-one','DavidAnson.vscode-markdownlint','bierner.markdown-mermaid',
+        'ms-toolsai.jupyter','ms-toolsai.jupyter-keymap','ms-toolsai.jupyter-renderers','ms-vscode.hexeditor',
+        'EditorConfig.EditorConfig','prisma.prisma','svelte.svelte-vscode','Vue.volar',
+        'dart-code.dart-code','dart-code.flutter','bmewburn.vscode-intelephense-client','xdebug.php-debug',
+        'vscode-icons-team.vscode-icons'
+    )
+    foreach ($extension in $extensions) {
+        Write-Log ('Installing extension {0}.' -f $extension)
+        & $CodeExe --install-extension $extension --force
+        if ($LASTEXITCODE -ne 0) { Write-Log ('Extension failed ({0}), continuing. Exit={1}' -f $extension,$LASTEXITCODE) 'WARN' }
+    }
+}
+
+try {
+    Write-Log 'Starting Flash VS Code development environment setup.'
+    Assert-SupportedWindows
+    $codeExe = Install-VSCode
+    $integrationRoot = Join-Path $env:LOCALAPPDATA 'Flash\VSCode'
+    New-Item -ItemType Directory -Path $integrationRoot -Force | Out-Null
+
+    if ($SkipBuildTools) {
+        Write-Log 'Build Tools installation skipped by request.' 'WARN'
+    }
+    else {
+        Install-BuildTools
+    }
+
+    $templateSource = Join-Path $PSScriptRoot 'templates'
+    $templateDestination = Join-Path $integrationRoot 'WorkspaceTemplate'
+    if (-not (Test-Path -LiteralPath $templateSource)) { throw ('Missing workspace template: {0}' -f $templateSource) }
+    if (Test-Path -LiteralPath $templateDestination) { Remove-Item -LiteralPath $templateDestination -Recurse -Force }
+    Copy-Item -LiteralPath $templateSource -Destination $templateDestination -Recurse -Force
+    Write-Log ('Workspace template installed to {0}.' -f $templateDestination)
+
+    Set-VSCodeUserSettings
+    if ($SkipExtensions) { Write-Log 'Extension installation skipped by request.' 'WARN' } else { Install-VSCodeExtensions -CodeExe $codeExe }
+
+    if (-not $NoFileAssociations -or -not $NoContextMenu) {
+        $integrationScript = Join-Path $PSScriptRoot 'Register-VSCodeIntegration.ps1'
+        $integrationArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$integrationScript,'-CodeExe',$codeExe)
+        if ($NoFileAssociations) { $integrationArgs += '-NoFileAssociations' }
+        if ($NoContextMenu) { $integrationArgs += '-NoContextMenu' }
+        & powershell.exe @integrationArgs
+        $integrationExitCode = $LASTEXITCODE
+        if ($integrationExitCode -ne 0) { Write-Log ('Integration returned exit code {0}.' -f $integrationExitCode) 'WARN' }
+    }
+
+    if (-not $NoLaunch) { Write-Log 'Opening VS Code.'; Start-Process -FilePath $codeExe }
+    Write-Log 'VS Code setup completed. Review the log for optional extension failures.'
+    Write-Log ('Log: {0}' -f $script:LogPath)
+}
+catch {
+    Write-Log $_.Exception.Message 'ERROR'
+    Write-Log ('Setup failed. See {0}' -f $script:LogPath) 'ERROR'
+    exit 1
+}
