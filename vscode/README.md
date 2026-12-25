@@ -15,7 +15,7 @@ Run Install-VSCode.bat from the repository root, or:
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\vscode\Install-VSCode.ps1
 
-The Build Tools bootstrapper is downloaded from Microsoft and its Authenticode signature is checked before execution. WinGet is the primary application installer. When WinGet is unavailable or a package install fails, supported tools use direct vendor download/install fallbacks. curl.exe is the primary transfer utility; PowerShell Invoke-WebRequest is its fallback. NuGet CLI is installed from dist.nuget.org for legacy package restore and compiler/reference-assembly fallback. Build Tools and machine-scoped package installations may trigger UAC prompts. The installer does not reboot Windows automatically.
+The Build Tools bootstrapper is downloaded from Microsoft and its Authenticode signature is checked before execution. WinGet is the primary application installer. When WinGet is unavailable or a package install fails, supported tools use direct vendor download/install fallbacks. curl.exe is the primary transfer utility; PowerShell Invoke-WebRequest is its fallback. NuGet CLI is installed from dist.nuget.org for legacy package restore and compiler/reference-assembly fallback. Newly installed user tool directories are prepended to the user PATH; JDK 21 sets JAVA_HOME to its resolved installation directory. Build Tools and machine-scoped package installations may trigger UAC prompts. The installer does not reboot Windows automatically.
 
 ## Installer options
 

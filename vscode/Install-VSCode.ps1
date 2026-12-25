@@ -41,9 +41,10 @@ function Add-FlashUserPath {
     param([string]$Directory)
     if(-not(Test-Path -LiteralPath $Directory -PathType Container)){throw ('Missing PATH directory: {0}' -f $Directory)}
     $userPath=[Environment]::GetEnvironmentVariable('Path',[System.EnvironmentVariableTarget]::User)
-    $items=@($userPath -split ';'|Where-Object{$_})
-    if($items -notcontains $Directory){[Environment]::SetEnvironmentVariable('Path',((@($items)+$Directory)-join ';'),[System.EnvironmentVariableTarget]::User)}
-    if(($env:Path -split ';') -notcontains $Directory){$env:Path=($env:Path.TrimEnd(';')+';'+$Directory).Trim(';')}
+    $userItems=@($userPath -split ';'|Where-Object{$_ -and $_ -ne $Directory})
+    [Environment]::SetEnvironmentVariable('Path',((@($Directory)+$userItems)-join ';'),[System.EnvironmentVariableTarget]::User)
+    $processItems=@($env:Path -split ';'|Where-Object{$_ -and $_ -ne $Directory})
+    $env:Path=(@($Directory)+$processItems)-join ';'
 }
 function Ensure-NuGetCli {
     $directory=Join-Path $env:LOCALAPPDATA 'Flash\Tools\NuGet'
@@ -97,9 +98,17 @@ function Test-ToolchainCommand {
         }
         'Microsoft.OpenJDK.21' {
             $javac = Get-Command javac.exe -ErrorAction SilentlyContinue
-            if (-not $javac) { return $false }
-            $version = & $javac.Source -version 2>&1 | Out-String
-            return [bool]($version -match 'javac\s+21(?:\.|\s|$)')
+            if ($javac) {
+                $version = & $javac.Source -version 2>&1 | Out-String
+                if ($version -match 'javac\s+21(?:\.|\s|$)') { return $true }
+            }
+            $jdkRoot = Join-Path $env:ProgramFiles 'Microsoft'
+            if (Test-Path -LiteralPath $jdkRoot) {
+                $jdk21 = Get-ChildItem -LiteralPath $jdkRoot -Directory -Filter 'jdk-21*' -ErrorAction SilentlyContinue |
+                    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'bin\javac.exe') } | Select-Object -First 1
+                if ($jdk21) { return $true }
+            }
+            return $false
         }
         'PHP.PHP.8.4' {
             $php = Get-Command php.exe -ErrorAction SilentlyContinue
@@ -412,7 +421,7 @@ function Refresh-ProcessPath {
     $machine = [Environment]::GetEnvironmentVariable('Path', [System.EnvironmentVariableTarget]::Machine)
     $user = [Environment]::GetEnvironmentVariable('Path', [System.EnvironmentVariableTarget]::User)
     $entries = @()
-    foreach ($source in @($machine, $user, $env:Path)) {
+    foreach ($source in @($user, $machine, $env:Path)) {
         foreach ($entry in ($source -split ';')) {
             $value = $entry.Trim()
             if ($value -and $entries -notcontains $value) { $entries += $value }
@@ -464,13 +473,29 @@ function Install-LanguageToolchains {
         }
     }
     Refresh-ProcessPath
+    $javaHome=$null
     $java=Get-Command javac.exe -ErrorAction SilentlyContinue
     if($java){
-        $javaHome=Split-Path -Parent (Split-Path -Parent $java.Source)
+        $javaVersion=& $java.Source -version 2>&1 | Out-String
+        if($javaVersion -match 'javac\s+21(?:\.|\s|$)'){$javaHome=Split-Path -Parent (Split-Path -Parent $java.Source)}
+    }
+    if(-not $javaHome){
+        $jdkRoot=Join-Path $env:ProgramFiles 'Microsoft'
+        if(Test-Path -LiteralPath $jdkRoot){
+            $jdk21=Get-ChildItem -LiteralPath $jdkRoot -Directory -Filter 'jdk-21*' -ErrorAction SilentlyContinue |
+                Where-Object{Test-Path -LiteralPath (Join-Path $_.FullName 'bin\javac.exe')} |
+                Sort-Object -Property LastWriteTime -Descending | Select-Object -First 1
+            if($jdk21){$javaHome=$jdk21.FullName}
+        }
+    }
+    if($javaHome){
         [Environment]::SetEnvironmentVariable('JAVA_HOME',$javaHome,[System.EnvironmentVariableTarget]::User)
         $env:JAVA_HOME=$javaHome
         Add-FlashUserPath (Join-Path $javaHome 'bin')
         Write-Log ('JAVA_HOME configured: {0}' -f $javaHome)
+    }
+    else{
+        $failures+='Microsoft OpenJDK 21 installed but JAVA_HOME could not be resolved'
     }
     $rustup=Get-Command rustup.exe -ErrorAction SilentlyContinue
     if($rustup){
