@@ -43,11 +43,11 @@ try {
     $id=[Security.Principal.WindowsIdentity]::GetCurrent()
     $principal=New-Object Security.Principal.WindowsPrincipal($id)
     if(-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        $args=@('-NoProfile','-ExecutionPolicy Bypass','-File',('"' + $PSCommandPath + '"'))
-        if($GamePath){$args+=@('-GamePath',('"' + $GamePath + '"'))}
-        if($SkipBuildToolsInstall){$args+='-SkipBuildToolsInstall'}
-        if($Sign){$args+='-Sign'}
-        Start-Process powershell.exe -Verb RunAs -ArgumentList ($args -join ' ')
+        $relaunchArgs=@('-NoProfile','-ExecutionPolicy Bypass','-File',('"' + $PSCommandPath + '"'))
+        if($GamePath){$relaunchArgs+=@('-GamePath',('"' + $GamePath + '"'))}
+        if($SkipBuildToolsInstall){$relaunchArgs+='-SkipBuildToolsInstall'}
+        if($Sign){$relaunchArgs+='-Sign'}
+        Start-Process powershell.exe -Verb RunAs -ArgumentList ($relaunchArgs -join ' ')
         return
     }
 
