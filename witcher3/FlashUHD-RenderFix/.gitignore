@@ -1,0 +1,8 @@
+dist/
+obj/
+*.pdb
+*.user
+*.suo
+*.pfx
+*.cer
+*.snk

@@ -1,0 +1,40 @@
+name: Flash UHD RenderFix
+
+on:
+  push:
+    paths:
+      - 'witcher3/FlashUHD-RenderFix/**'
+      - '.github/workflows/flash-uhd-renderfix.yml'
+  pull_request:
+    paths:
+      - 'witcher3/FlashUHD-RenderFix/**'
+      - '.github/workflows/flash-uhd-renderfix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Debug and Release
+        shell: pwsh
+        run: |
+          $root = Join-Path $PWD 'witcher3/FlashUHD-RenderFix'
+          & (Join-Path $root 'scripts/Build.ps1') -Configuration Debug
+          & (Join-Path $root 'scripts/Build.ps1') -Configuration Release
+      - name: Package source and Release binaries
+        shell: pwsh
+        run: |
+          $root = Join-Path $PWD 'witcher3/FlashUHD-RenderFix'
+          $package = Join-Path $PWD 'FlashUHD-RenderFix.zip'
+          if (Test-Path $package) { Remove-Item $package -Force }
+          Compress-Archive -Path (Join-Path $root '*') -DestinationPath $package -CompressionLevel Optimal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlashUHD-RenderFix
+          path: FlashUHD-RenderFix.zip
+          if-no-files-found: error
+          retention-days: 30
