@@ -1,55 +1,72 @@
-FLASH INTEL UHD 610 — NVIDIA-INSPIRED GAMING COLOR PROFILE
+FLASH INTEL UHD 610 — NVIDIA-INSPIRED GAMING RGB PROFILE
 ===========================================================
 
-TARGET
-------
+TARGET AND USER-LOCKED SETTINGS
+-------------------------------
 GPU: Intel UHD Graphics 610
 Control panel: Intel Graphics Command Center (IGCC)
 Use case: SDR gaming
-User-confirmed IGCC saturation scale: 0–100
-User-selected hue preference: 9
+IGCC saturation scale: 0–100
+KEEP HUE:        9
+KEEP SATURATION: 100 / 100
 
-FINAL RECOMMENDED IGCC CONFIGURATION
-------------------------------------
-Open Intel Graphics Command Center > Display > Color > Custom.
+IMPORTANT: The user explicitly requested that Hue 9 and Saturation
+100 remain unchanged. Do not lower, reset, or replace these values.
 
-Control                         Setting
-------------------------------  -------------------------------
-Hue                             9
-Saturation                      60 / 100
-Brightness                      Default / neutral
-Contrast                        Default / neutral
-Red channel                     Default / neutral
-Green channel                   Default / neutral
-Blue channel                    Default / neutral
+IGCC CONTROL MAPPING
+--------------------
+IGCC can expose:
+- Brightness Enhancement: All Colors or separate Red, Green and Blue.
+- Contrast Enhancement: All Colors or separate Red, Green and Blue.
+- Hue: one global hue control.
+- Saturation: one global saturation control.
 
-Apply the profile and compare it with the original colors in both a
-dark game scene and a bright outdoor scene. Saturation 60 is a moderate
-gaming-oriented enhancement on the user's confirmed 0–100 scale. It is
-a practical starting point, not a measured calibration value.
+Hue and Saturation are global controls in this IGCC interface. They
+are not independently adjustable for Red, Green and Blue. Do not
+invent per-channel hue/saturation values or claim IGCC supports them.
 
-ADJUSTMENT GUIDANCE
--------------------
-- If reds, skin tones or explosions look fluorescent, reduce saturation
-  to 55.
-- If colors still look too muted, try 65.
-- Avoid 80–100 unless deliberately seeking heavy oversaturation.
-- Keep hue at 9 as requested. Hue 0 is the neutral colorimetric baseline;
-  hue 9 intentionally shifts hue relationships and is a preference,
-  not a color-accurate setting.
-- Keep RGB channels balanced. Do not independently raise red, green or
-  blue to increase vibrance; that introduces a color cast.
-- Keep brightness and contrast at IGCC defaults/neutral. Do not assume
-  NVIDIA slider numbers translate to Intel controls.
+RECOMMENDED RGB CONFIGURATION
+-----------------------------
+For a balanced NVIDIA-inspired starting profile, preserve the
+display's current neutral/default RGB channel baselines:
 
-NVIDIA-INSPIRED DOES NOT MEAN NUMERICALLY IDENTICAL
----------------------------------------------------
-NVIDIA Control Panel exposes brightness, contrast, gamma, Digital
-Vibrance and hue. Intel IGCC exposes a different control set and
-driver-specific slider behavior. NVIDIA Digital Vibrance is not the
-same control as Intel Saturation, so there is no documented exact
-slider conversion. This profile recreates the general goal—richer
-gaming colors—rather than copying NVIDIA's numerical values.
+Control group                  Red       Green     Blue
+-----------------------------  --------  --------  --------
+Brightness Enhancement        Default   Default   Default
+Contrast Enhancement          Default   Default   Default
+
+Global controls:
+Hue                            9
+Saturation                     100 / 100
+
+In IGCC, select Custom. For Brightness Enhancement, switch from
+All Colors to individual RGB only if the UI offers that option.
+Keep Red, Green and Blue at the same values as the original/default
+profile. Repeat for Contrast Enhancement if individual channels are
+available. This avoids adding an unmeasured red/green/blue cast.
+
+Why no invented numeric RGB offsets:
+The visible slider scale and neutral baseline vary by IGCC/driver/OEM
+version and display. Intel's documentation does not define a universal
+UHD 610 RGB brightness/contrast calibration. Some IGCC screenshots
+show a default value of 38, but that is not a guaranteed value for
+every device. Read the actual Default profile values on this PC and
+preserve them as the neutral starting point.
+
+NVIDIA-INSPIRED COLOR SCIENCE
+-----------------------------
+NVIDIA Control Panel provides overall brightness, contrast, gamma,
+Digital Vibrance and hue, plus per-channel controls in supported
+versions. IGCC's control names and processing are not numerically
+interchangeable with NVIDIA's. The goal here is to retain neutral RGB
+channel balance while keeping the user's preferred global Hue 9 and
+Saturation 100.
+
+At Saturation 100, colors may clip or appear excessively intense,
+especially on a narrow-gamut panel. This profile intentionally keeps
+that user-requested value; it is not a claim that 100 is color-accurate.
+If the user later asks for a more accurate profile, change saturation
+only with their explicit instruction.
 
 SDR COLOR REFERENCE
 -------------------
@@ -98,23 +115,23 @@ changing them.
 LIMITATIONS
 -----------
 This is a user-preference gaming profile, not hardware colorimeter
-calibration. Hue 9 is intentionally non-neutral. Saturation 60/100 is
-a moderate enhancement selected for the user's 0–100 IGCC scale; it
-cannot be guaranteed to look identical across different panels.
+calibration. Hue 9 and Saturation 100 are explicitly user-selected
+preferences. Equal RGB brightness/contrast baselines preserve neutral
+channel balance; they are not a measured per-panel calibration.
 
 SOURCES
 -------
-NVIDIA — Adjust Desktop Color Settings:
-https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/Display/CS_Adjust_Color_Settings_Advanced.htm
-
-NVIDIA — Digital Vibrance:
-https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/Display/To_use_Digital_Vibrance_to_make_your_desktop_colors_richer.htm
-
 Intel — Adjust color in Intel Graphics Command Center:
 https://www.intel.com/content/www/us/en/support/articles/000058395/graphics.html
 
 Intel — Gamma slider missing from IGCC:
 https://www.intel.com/content/www/us/en/support/articles/000090886/graphics.html
+
+NVIDIA — Adjust Desktop Color Settings:
+https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/Display/CS_Adjust_Color_Settings_Advanced.htm
+
+NVIDIA — Digital Vibrance:
+https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/Display/To_use_Digital_Vibrance_to_make_your_desktop_colors_richer.htm
 
 ICC Registry — sRGB specification:
 https://registry.color.org/rgb-registry/srgb
