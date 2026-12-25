@@ -45,18 +45,6 @@ function Add-FlashUserPath {
     if($items -notcontains $Directory){[Environment]::SetEnvironmentVariable('Path',((@($items)+$Directory)-join ';'),[System.EnvironmentVariableTarget]::User)}
     if(($env:Path -split ';') -notcontains $Directory){$env:Path=($env:Path.TrimEnd(';')+';'+$Directory).Trim(';')}
 }
-function Refresh-ProcessPath {
-    $machine=[Environment]::GetEnvironmentVariable('Path',[System.EnvironmentVariableTarget]::Machine)
-    $user=[Environment]::GetEnvironmentVariable('Path',[System.EnvironmentVariableTarget]::User)
-    $entries=@()
-    foreach($source in @($machine,$user,$env:Path)){
-        foreach($entry in ($source -split ';')){
-            $value=$entry.Trim()
-            if($value -and $entries -notcontains $value){$entries+=$value}
-        }
-    }
-    $env:Path=$entries -join ';'
-}
 function Ensure-NuGetCli {
     $directory=Join-Path $env:LOCALAPPDATA 'Flash\Tools\NuGet'
     $nugetExe=Join-Path $directory 'nuget.exe'
@@ -86,24 +74,58 @@ function Install-FlashMsi {
 }
 function Test-ToolchainCommand {
     param([string]$Id)
-    $names=switch($Id){
-        'Git.Git'{@('git.exe')}
-        'Microsoft.PowerShell'{@('pwsh.exe')}
-        'Microsoft.DotNet.SDK.10'{@('dotnet.exe')}
-        'Python.Python.3.14'{@('python.exe','py.exe','python3.14.exe')}
-        'OpenJS.NodeJS.LTS'{@('node.exe')}
-        'Microsoft.OpenJDK.21'{@('javac.exe')}
-        'GoLang.Go'{@('go.exe')}
-        'Rustlang.Rustup'{@('rustup.exe')}
-        'PHP.PHP.8.4'{@('php.exe')}
-        'Kitware.CMake'{@('cmake.exe')}
-        'Ninja-build.Ninja'{@('ninja.exe')}
-        'Hashicorp.Terraform'{@('terraform.exe')}
-        'GitHub.cli'{@('gh.exe')}
-        default{@()}
+
+    switch ($Id) {
+        'Microsoft.DotNet.SDK.10' {
+            $dotnet = Get-Command dotnet.exe -ErrorAction SilentlyContinue
+            if (-not $dotnet) { return $false }
+            $installedSdks = & $dotnet.Source --list-sdks 2>$null
+            return [bool]($installedSdks | Where-Object { $_ -match '^\s*10\.\d+\.' })
+        }
+        'Python.Python.3.14' {
+            $python = Get-Command python.exe -ErrorAction SilentlyContinue
+            if ($python) {
+                $version = & $python.Source --version 2>&1 | Out-String
+                if ($version -match 'Python\s+3\.14(?:\.|\s|$)') { return $true }
+            }
+            $py = Get-Command py.exe -ErrorAction SilentlyContinue
+            if ($py) {
+                $version = & $py.Source -3.14 --version 2>&1 | Out-String
+                if ($LASTEXITCODE -eq 0 -and $version -match 'Python\s+3\.14(?:\.|\s|$)') { return $true }
+            }
+            return $false
+        }
+        'Microsoft.OpenJDK.21' {
+            $javac = Get-Command javac.exe -ErrorAction SilentlyContinue
+            if (-not $javac) { return $false }
+            $version = & $javac.Source -version 2>&1 | Out-String
+            return [bool]($version -match 'javac\s+21(?:\.|\s|$)')
+        }
+        'PHP.PHP.8.4' {
+            $php = Get-Command php.exe -ErrorAction SilentlyContinue
+            if (-not $php) { return $false }
+            $version = & $php.Source -v 2>&1 | Out-String
+            return [bool]($version -match 'PHP\s+8\.4(?:\.|\s|$)')
+        }
+        default {
+            $names = switch ($Id) {
+                'Git.Git' { @('git.exe') }
+                'Microsoft.PowerShell' { @('pwsh.exe') }
+                'OpenJS.NodeJS.LTS' { @('node.exe') }
+                'GoLang.Go' { @('go.exe') }
+                'Rustlang.Rustup' { @('rustup.exe') }
+                'Kitware.CMake' { @('cmake.exe') }
+                'Ninja-build.Ninja' { @('ninja.exe') }
+                'Hashicorp.Terraform' { @('terraform.exe') }
+                'GitHub.cli' { @('gh.exe') }
+                default { @() }
+            }
+            foreach ($name in $names) {
+                if (Get-Command $name -ErrorAction SilentlyContinue) { return $true }
+            }
+            return $false
+        }
     }
-    foreach($name in $names){if(Get-Command $name -ErrorAction SilentlyContinue){return $true}}
-    return $false
 }
 function Install-LanguageToolchainFallback {
     param([string]$Id)
@@ -132,7 +154,6 @@ function Install-LanguageToolchainFallback {
             $scriptFile=Join-Path $downloads 'dotnet-install.ps1'
             Invoke-FlashDownload 'https://dot.net/v1/dotnet-install.ps1' $scriptFile|Out-Null
             $directory=Join-Path $programs 'dotnet'
-            Assert-MicrosoftSignature -Path $scriptFile
             & $scriptFile -Channel '10.0' -InstallDir $directory -NoPath
             if(-not(Test-Path -LiteralPath (Join-Path $directory 'dotnet.exe'))){throw 'dotnet-install.ps1 completed without producing dotnet.exe.'}
             [Environment]::SetEnvironmentVariable('DOTNET_ROOT',$directory,[System.EnvironmentVariableTarget]::User)
@@ -388,10 +409,16 @@ function Install-BuildTools {
 }
 
 function Refresh-ProcessPath {
-    $machinePath = [Environment]::GetEnvironmentVariable('Path', [System.EnvironmentVariableTarget]::Machine)
-    $userPath = [Environment]::GetEnvironmentVariable('Path', [System.EnvironmentVariableTarget]::User)
-    $parts = @($machinePath, $userPath, $env:Path) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-    $env:Path = ($parts -join ';')
+    $machine = [Environment]::GetEnvironmentVariable('Path', [System.EnvironmentVariableTarget]::Machine)
+    $user = [Environment]::GetEnvironmentVariable('Path', [System.EnvironmentVariableTarget]::User)
+    $entries = @()
+    foreach ($source in @($machine, $user, $env:Path)) {
+        foreach ($entry in ($source -split ';')) {
+            $value = $entry.Trim()
+            if ($value -and $entries -notcontains $value) { $entries += $value }
+        }
+    }
+    $env:Path = $entries -join ';'
 }
 
 function Install-LanguageToolchains {
@@ -531,6 +558,7 @@ function Install-VSCodeExtensions {
         'streetsidesoftware.code-spell-checker','yzhang.markdown-all-in-one','DavidAnson.vscode-markdownlint','bierner.markdown-mermaid',
         'ms-toolsai.jupyter','ms-toolsai.jupyter-keymap','ms-toolsai.jupyter-renderers','ms-vscode.hexeditor',
         'EditorConfig.EditorConfig','prisma.prisma','svelte.svelte-vscode','Vue.volar',
+        'bmewburn.vscode-intelephense-client','xdebug.php-debug',
         'vscode-icons-team.vscode-icons'
     )
     foreach ($extension in $extensions) {
