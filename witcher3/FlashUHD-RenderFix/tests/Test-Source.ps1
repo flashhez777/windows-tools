@@ -75,6 +75,7 @@ try {
     }
 
     $otherExe = Join-Path $tempGame 'bin\x64_dx12\not-witcher3.exe'
+    Set-Content -LiteralPath $otherExe -Value 'test'
     $rejected = $false
     try { Resolve-Witcher3GameRoot $otherExe | Out-Null }
     catch { $rejected = $true }
