@@ -46,7 +46,7 @@ Write-Host ' DISABLE: Recycle Bin, Downloads, recent documents, memory dumps, Wi
 Write-Host ' DISABLE: Registry Cleaner, startup tasks, and secure deletion'
 Write-Host ''
 Write-Host 'CCleaner will open. Save and review Custom Clean selections, then return here.'
-Start-Process -FilePath $ccleaner -ArgumentList '/CLEANER'
+Start-Process -FilePath $ccleaner
 $confirmation=Read-Host 'After saving and reviewing Custom Clean, type ENABLE to schedule daily cleaning'
 if ($confirmation -cne 'ENABLE') { Write-Host 'Cancelled. No scheduled task was created.'; exit 0 }
 New-Item -ItemType Directory -Path $automationDirectory -Force | Out-Null
