@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $Repository = 'flashhez777/windows-tools'
-$BatCommit = '3dc687d0ac57f3c660619fcfde7757b167aa5d8'
+$BatCommit = '3dcf687d0ac57f3c660619fcfde7757b167aa5d8'
 $EngineCommit = 'a867bba10b6dbadb4863a54d2243c1b243dfd7c1'
 $InstallRoot = Join-Path $env:LOCALAPPDATA 'Programs\Safe-Windows10-LTSC-Tune'
 $TunerPath = Join-Path $InstallRoot 'Safe-Windows10-LTSC-Tune.bat'
