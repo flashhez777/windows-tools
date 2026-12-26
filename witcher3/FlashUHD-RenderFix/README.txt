@@ -48,6 +48,8 @@ Open PowerShell and run:
 The installer:
 - Requests administrator access when needed.
 - Detects a registered/Steam Witcher 3 installation, or asks for its folder.
+- Accepts either the game root folder OR the full DX11/DX12 executable path\n  (for example: D:\\The Witcher 3\\bin\\x64_dx12\\witcher3.exe) and resolves
+  the correct game root automatically.
 - Installs official Visual Studio 2022 Build Tools with C++ workload and
   recommended Windows SDK if MSVC is missing. This is a large Microsoft
   download and requires user approval through the installer flow.
