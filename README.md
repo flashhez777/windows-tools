@@ -153,6 +153,21 @@ The repository includes two Steam metadata/registration files for The Witcher 3:
 
 These are configuration/reference files, not a game installer or a game executable. Review paths and values against the actual Steam library before importing or placing either file. Do not overwrite an existing Steam app manifest without first backing it up.
 
+
+## Helium Browser (silent install + privacy/performance profile)
+
+The `helium/` directory provides a silent installer for official Helium on Windows 10/11. It selects the latest official x64/ARM64 release, verifies its SHA-256 digest and Authenticode signature, installs without launching the browser, applies per-user privacy/background policies, and prunes unused locale resources while retaining English and the Windows UI language.
+
+### Install
+
+1. Keep `helium/Install-Helium.bat` and `helium/Install-Helium.ps1` together.
+2. Run `Install-Helium.bat`; normal per-user installation does not require elevation.
+3. Review `%TEMP%\Flash-Helium-Installer.log` if setup fails.
+
+The installer does not change the default browser, delete profiles, modify other browsers, or disable security features. It avoids experimental GPU/scheduler flags. Policies disable metrics reporting, user-feedback reporting, and background mode. Helium itself already removes/disables multiple telemetry and Google components upstream.
+
+See [helium/README.md](helium/README.md) for options, verification behavior, and troubleshooting.
+
 ## General safety and compatibility
 
 - Read each script and its local documentation before running it, especially scripts that modify system configuration.
