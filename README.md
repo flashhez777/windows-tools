@@ -66,3 +66,10 @@ Example:
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\vscode\Install-VSCode.ps1 -NoLaunch
 
 See vscode/README.md for implementation details and troubleshooting.
+
+
+## CCleaner Free installer
+
+The repository includes a guarded CCleaner Free installer. It downloads the official setup package, verifies its Authenticode signature, installs silently, and creates a desktop shortcut. It does not trigger automatic cleaning or edit undocumented CCleaner preferences.
+
+Run Install-CCleaner.bat from the repository root. See ccleaner/README.md for options, safety behavior, and troubleshooting.
