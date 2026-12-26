@@ -6,14 +6,15 @@ Windows setup, development, power-management, and game-integration utilities mai
 
 | Tool / asset | Purpose | Entry point |
 |---|---|---|
-| [Flash Windows Developer Tools](#flash-windows-developer-tools) | Installs stable and development builds of Node.js, FFmpeg, and Python. | `Install-DevTools.bat` |
+| [Flash Windows Developer Tools](#flash-windows-developer-tools) | Installs stable and development builds of Node.js, FFmpeg, and Python, with a separate WinGet fallback helper. | `Install-DevTools.bat` |
 | [VS Code development environment](#visual-studio-code-development-environment) | Provisions VS Code, Visual Studio Build Tools, language toolchains, extensions, and workspace templates. | `Install-VSCode.bat` |
 | [Unhide all advanced power settings](#unhide-all-advanced-power-settings) | Uses the Windows power-management API to expose registered power settings. | `Unhide-All-Power-Settings.bat` |
 | [Restore default power schemes](#restore-default-power-schemes) | Exports existing schemes, then optionally runs Microsoft's default-scheme reset. | `Restore-Default-PowerSchemes.ps1` |
 | [CCleaner Free automation](#ccleaner-free-install-and-daily-cleaning) | Installs CCleaner and optionally schedules conservative daily cleaning. | `Install-CCleaner.bat` |
 | [Witcher 3 Steam registration files](#the-witcher-3-steam-reference-files) | Steam app registration and manifest reference files for AppID 292030. | `Witcher3-Steam-Complete-Registration.reg`, `appmanifest_292030.acf` |
 
-Other repository assets:
+Other repository assets and helper scripts:
+- `Install-DevTools-Fallback.ps1` — direct-download fallback helper for the developer-tools installer; normally invoked as part of the installer flow, not as the primary entry point.
 - `GMM.reg` — Windows registry configuration file. Inspect its contents before importing.
 - `Intel-UHD-IGCC-Color-Profile.txt` — Intel UHD Graphics Command Center color-profile/reference settings.
 - `highperformance.pow` — exported Windows power-scheme file; import with `powercfg /import` if appropriate for the target system.
@@ -39,7 +40,7 @@ Downloads are checked against the publisher-provided SHA-256 metadata before ext
 
 Stable commands include `node`, `npm`, `ffmpeg`, `ffprobe`, and `python`. Development-channel shims include `node-dev`, `npm-dev`, `ffmpeg-dev`, `ffprobe-dev`, and `python-dev` when the corresponding pre-release runtime is available.
 
-The installer requires network access to the official Node.js, Python, and FFmpeg distribution endpoints. It uses PowerShell web requests with curl.exe fallback where available. A successful source review is not a substitute for testing the installer on the target Windows system.
+The installer requires network access to the official Node.js, Python, and FFmpeg distribution endpoints. The main installer uses publisher metadata and SHA-256 checks where the selected download source provides them; fallback behavior and verification are implementation-specific, so do not assume every fallback asset receives the same checksum validation. `Install-DevTools-Fallback.ps1` is a helper, not a standalone replacement for the main installer. A successful source review is not a substitute for testing the installer on the target Windows system.
 
 ## Visual Studio Code development environment
 
@@ -104,7 +105,7 @@ Example:
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\vscode\Install-VSCode.ps1 -NoLaunch
 
-See [vscode/README.md](vscode/README.md) for implementation details and troubleshooting.
+Related files live under `vscode/`: `Install-VSCode.ps1` is the PowerShell engine, `README.md` contains the component-level documentation, and the workspace-template and Explorer-integration scripts provide the generated build/debug and shell-integration features. See [vscode/README.md](vscode/README.md) for implementation details and troubleshooting.
 
 ## Unhide all advanced power settings
 
@@ -141,7 +142,7 @@ The backup is a recovery aid, not an automatic rollback. Review the script's war
 
 Run `Install-CCleaner.bat` from an extracted repository. It downloads and verifies the official CCleaner installer, installs it silently, then opens the one-time Custom Clean review and offers to register daily cleaning at 03:00. You must review/save the in-app selections and type ENABLE; CCleaner does not expose a supported CLI to configure all its cleaning checkboxes externally.
 
-See [ccleaner/README.md](ccleaner/README.md) for the conservative profile, exact behavior, logs, and disable instructions.
+The installer and scheduling/configuration scripts live under `ccleaner/`. See [ccleaner/README.md](ccleaner/README.md) for the conservative profile, exact behavior, logs, and disable instructions.
 
 ## The Witcher 3 Steam reference files
 
