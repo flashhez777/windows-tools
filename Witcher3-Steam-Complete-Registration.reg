@@ -1,0 +1,19 @@
+Windows Registry Editor Version 5.00
+
+; The Witcher 3: Wild Hunt
+; Steam AppID: 292030
+; Existing game directory: D:\The Witcher 3
+; Steam executable: D:\Steam\steam.exe
+; Installation indicators only; Steam account validates ownership and DLC.
+
+[HKEY_CURRENT_USER\Software\Valve\Steam\Apps\292030]
+"Installed"=dword:00000001
+
+[HKEY_CURRENT_USER\Software\WOW6432Node\Valve\Steam\Apps\292030]
+"Installed"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Valve\Steam\Apps\292030]
+"Installed"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam\Apps\292030]
+"Installed"=dword:00000001
