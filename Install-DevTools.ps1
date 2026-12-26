@@ -82,11 +82,16 @@ function InstallNode {
     $releases = ConvertFrom-Json (RemoteText 'https://nodejs.org/dist/index.json')
     $lts = $releases | Where-Object { $_.lts -and $_.files -contains "win-$arch-zip" } | Select-Object -First 1
     if (-not $lts) { throw "Latest Node.js LTS archive not found for $arch." }
-    $nightlies = ConvertFrom-Json (RemoteText 'https://nodejs.org/download/nightly/index.json')
-    $nightly = $nightlies | Where-Object { $_.files -contains "win-$arch-zip" } | Select-Object -First 1
-    if (-not $nightly) { throw "Node.js nightly archive not found for $arch." }
+    $dev = $releases | Where-Object { $_.version -match '-(alpha|beta|rc)\.' -and $_.files -contains "win-$arch-zip" } | Select-Object -First 1
+    $devBase = 'https://nodejs.org/dist'
+    if (-not $dev) {
+        $nightlies = ConvertFrom-Json (RemoteText 'https://nodejs.org/download/nightly/index.json')
+        $dev = $nightlies | Where-Object { $_.files -contains "win-$arch-zip" } | Select-Object -First 1
+        $devBase = 'https://nodejs.org/download/nightly'
+    }
+    if (-not $dev) { throw "Node.js pre-release/nightly archive not found for $arch." }
     $script:NodeStable = InstallNodeBuild $lts.version 'LTS' 'https://nodejs.org/dist' $arch
-    $script:NodeDev = InstallNodeBuild $nightly.version 'Nightly' 'https://nodejs.org/download/nightly' $arch
+    $script:NodeDev = InstallNodeBuild $dev.version 'Development' $devBase $arch
 }
 function InstallFFmpeg([string]$Channel,[string]$Name,[bool]$Zip,[string]$VersionUrl) {
     $base = 'https://www.gyan.dev/ffmpeg/builds'
