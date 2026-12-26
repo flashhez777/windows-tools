@@ -48,11 +48,14 @@ if ($installer -notmatch '\$GamePath\s*=\s*Resolve-Witcher3GameRoot\s+\$GamePath
 Write-Host 'PASS: installer accepts a quoted witcher3.exe path and resolves the game root.'
 
 # Execute the actual path-normalization functions against isolated fake installs.
+$parseTokens = $null
+$parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $root 'Install-FlashUHD-RenderFix.ps1'),
-    [ref]$null,
-    [ref]$null
+    [ref]$parseTokens,
+    [ref]$parseErrors
 )
+if ($parseErrors.Count -gt 0) { throw 'Installer parser reported errors during path-helper tests.' }
 $normalizeAst = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Normalize-GamePath' }, $true)
 $resolveAst = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Resolve-Witcher3GameRoot' }, $true)
 if (-not $normalizeAst -or -not $resolveAst) { throw 'Could not extract installer path helper functions for runtime tests.' }
