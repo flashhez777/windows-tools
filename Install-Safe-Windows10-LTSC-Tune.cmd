@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions
-title Safe Windows 10 LTSC Tune - Installer
+title Safe Windows 10 LTSC CPU and Power Tuner - Installer
 
 echo.
-echo Safe Windows 10 LTSC Tune - Automated Installer
-echo =================================================
+echo Safe Windows 10 LTSC CPU and Power Tuner - Automated Installer
+echo ==============================================================
 echo.
 
 where powershell.exe >nul 2>&1
@@ -14,7 +14,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $u='https://raw.githubusercontent.com/flashhez777/windows-tools/116cf06f61c0d0c63a96f1904c47366da151d529/Install-Safe-Windows10-LTSC-Tune.ps1'; $p=Join-Path $env:TEMP ('Install-Safe-Windows10-LTSC-Tune-'+[guid]::NewGuid().ToString('N')+'.ps1'); try { Invoke-WebRequest -Uri $u -OutFile $p -UseBasicParsing; if ((Get-Item -LiteralPath $p).Length -lt 2000) { throw 'Installer download validation failed.' }; & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $p; $rc=$LASTEXITCODE; exit $rc } finally { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }"
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $u='https://raw.githubusercontent.com/flashhez777/windows-tools/bbae8c86ee9966f8dcf938735a330bfd4cfeb44a/Install-Safe-Windows10-LTSC-Tune.ps1'; $p=Join-Path $env:TEMP ('Install-Safe-Windows10-LTSC-Tune-'+[guid]::NewGuid().ToString('N')+'.ps1'); try { Invoke-WebRequest -Uri $u -OutFile $p -UseBasicParsing; if ((Get-Item -LiteralPath $p).Length -lt 5000) { throw 'Installer download validation failed.' }; $c=[IO.File]::ReadAllText($p); foreach($m in @('Configure-Safe-Windows10-LTSC-CPU.ps1','/duplicatescheme','/rollback')) { if(-not $c.Contains($m)) { throw ('Installer validation failed: '+$m) } }; & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $p; exit $LASTEXITCODE } finally { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }"
 set "RC=%ERRORLEVEL%"
 
 if not "%RC%"=="0" (
