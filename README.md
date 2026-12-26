@@ -168,6 +168,20 @@ The installer does not change the default browser, delete profiles, modify other
 
 See [helium/README.md](helium/README.md) for options, verification behavior, and troubleshooting.
 
+## Flash Hosts – maximum privacy and telemetry blocking
+
+The `hosts/` directory contains Flash Hosts, an administrator-run Windows HOSTS manager using the HaGeZi Multi Ultimate and TIF feeds (legacy HOSTS format) plus StevenBlack Unified Hosts. It blocks known advertising, tracking, analytics, telemetry, phishing, malware and scam domains at Windows name-resolution level.
+
+### Install and recover
+- Run `hosts/Install-Flash-Hosts.bat` as administrator to download, validate, merge, back up, replace and verify the managed HOSTS section.
+- Run `hosts/Update-Flash-Hosts.bat` for a manual refresh.
+- Run `hosts/Restore-Original-Hosts.bat` to restore the saved original HOSTS baseline and remove the weekly update task.
+- Logs and backups are stored under `%ProgramData%\Flash\Hosts\`.
+
+The installer registers a weekly Sunday 04:15 SYSTEM task after a successful initial install. It preserves pre-existing non-managed lines and the original backup across later updates. See [hosts/README.md](hosts/README.md) for limitations and recovery details.
+
+**Compatibility warning:** HaGeZi Ultimate is explicitly an aggressive list with a high risk of breakage; its maintainers document possible effects on Windows/Xbox functionality and Meta applications. HOSTS filtering cannot block all first-party tracking, same-domain telemetry, IP-literal connections or DNS traffic that bypasses the Windows resolver. It does not configure DNS-over-HTTPS, firewall rules or browser settings. Source lists are downloaded over HTTPS at runtime and are not commit-pinned. [HaGeZi documentation](https://github.com/hagezi/dns-blocklists) · [StevenBlack documentation](https://github.com/StevenBlack/hosts).
+
 ## General safety and compatibility
 
 - Read each script and its local documentation before running it, especially scripts that modify system configuration.
