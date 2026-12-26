@@ -69,8 +69,9 @@ See vscode/README.md for implementation details and troubleshooting.
 
 
 
-## CCleaner Free installer and scheduled cleaning
 
-Install CCleaner with Install-CCleaner.bat. Optional daily cleaning can be enabled with ccleaner/Enable-CCleanerAutomation.ps1 after you review and save the Custom Clean selections in CCleaner. The schedule defaults to 03:00 local time. Personal and browser data are preserved only when their corresponding Custom Clean checkboxes remain disabled; the setup requires explicit confirmation before creating the task.
+## CCleaner Free automatic installer and scheduled cleaning
+
+Run Install-CCleaner.bat from an extracted repository. It downloads and verifies the official CCleaner installer, installs it silently, then opens the one-time Custom Clean review and offers to register daily cleaning at 03:00. You must review/save the in-app selections and type ENABLE; CCleaner does not expose a supported CLI to configure all its cleaning checkboxes externally.
 
 See ccleaner/README.md for the conservative profile, exact behavior, logs, and disable instructions.
