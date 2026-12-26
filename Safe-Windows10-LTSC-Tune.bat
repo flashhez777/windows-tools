@@ -81,9 +81,13 @@ if /i not "%EDITION%"=="EnterpriseS" if /i not "%EDITION%"=="IoTEnterpriseS" (
     exit /b 3
 )
 
-rem Parse the GUID from powercfg output by pattern, not localized label/token.
+rem Capture PowerShell output through a temporary file. This avoids CMD FOR /F
+rem nested-quote and pipe parsing, which caused the active-GUID read to fail.
 set "OLDGUID="
-for /f "delims=" %%G in ('powershell.exe -NoProfile -NonInteractive -Command "$s = powercfg.exe /getactivescheme 2^>$null | Out-String; if ($s -match '(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}') { $Matches[0] }" 2^>nul') do set "OLDGUID=%%G"
+set "GUID_OUT=%TEMP%\W10LTSC-active-%RANDOM%-%RANDOM%.txt"
+powershell.exe -NoProfile -NonInteractive -Command "$s = (& powercfg.exe /getactivescheme 2>$null) -join ' '; if ($s -match '(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}') { [Console]::WriteLine($Matches[0]) }" > "%GUID_OUT%" 2>nul
+if exist "%GUID_OUT%" set /p "OLDGUID="<"%GUID_OUT%"
+if exist "%GUID_OUT%" del "%GUID_OUT%" >nul 2>&1
 if not defined OLDGUID (
     echo [ERROR] Could not read the active power plan GUID.
     echo No changes were made.
@@ -153,7 +157,10 @@ echo [INFO] Original plan exported successfully.
 echo [INFO] Creating a separate copy of the active plan...
 
 set "NEWGUID="
-for /f "delims=" %%G in ('powershell.exe -NoProfile -NonInteractive -Command "$s = powercfg.exe /duplicatescheme %OLDGUID% 2^>$null | Out-String; if ($s -match '(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}') { $Matches[0] }" 2^>nul') do set "NEWGUID=%%G"
+set "GUID_OUT=%TEMP%\W10LTSC-duplicate-%RANDOM%-%RANDOM%.txt"
+powershell.exe -NoProfile -NonInteractive -Command "$s = (& powercfg.exe /duplicatescheme '%OLDGUID%' 2>$null) -join ' '; if ($s -match '(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}') { [Console]::WriteLine($Matches[0]) }" > "%GUID_OUT%" 2>nul
+if exist "%GUID_OUT%" set /p "NEWGUID="<"%GUID_OUT%"
+if exist "%GUID_OUT%" del "%GUID_OUT%" >nul 2>&1
 if not defined NEWGUID (
     echo [ERROR] Could not duplicate the active plan.
     echo The original plan remains active and unchanged.
@@ -208,7 +215,10 @@ if errorlevel 1 (
 
 rem Confirm the active plan actually changed to the new GUID.
 set "VERIFYGUID="
-for /f "delims=" %%G in ('powershell.exe -NoProfile -NonInteractive -Command "$s = powercfg.exe /getactivescheme 2^>$null | Out-String; if ($s -match '(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}') { $Matches[0] }" 2^>nul') do set "VERIFYGUID=%%G"
+set "GUID_OUT=%TEMP%\W10LTSC-verify-%RANDOM%-%RANDOM%.txt"
+powershell.exe -NoProfile -NonInteractive -Command "$s = (& powercfg.exe /getactivescheme 2>$null) -join ' '; if ($s -match '(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}') { [Console]::WriteLine($Matches[0]) }" > "%GUID_OUT%" 2>nul
+if exist "%GUID_OUT%" set /p "VERIFYGUID="<"%GUID_OUT%"
+if exist "%GUID_OUT%" del "%GUID_OUT%" >nul 2>&1
 if /i not "%VERIFYGUID%"=="%NEWGUID%" (
     echo [ERROR] Active-plan verification failed.
     goto restore_original
