@@ -27,31 +27,22 @@ invent per-channel hue/saturation values or claim IGCC supports them.
 
 RECOMMENDED RGB CONFIGURATION
 -----------------------------
-For a balanced NVIDIA-inspired starting profile, preserve the
-display's current neutral/default RGB channel baselines:
+User-provided IGCC RGB values (recorded as the requested profile):
 
 Control group                  Red       Green     Blue
 -----------------------------  --------  --------  --------
-Brightness Enhancement        Default   Default   Default
-Contrast Enhancement          Default   Default   Default
+Brightness Enhancement         41        39        44
+Contrast Enhancement           31        32        36
 
 Global controls:
 Hue                            9
 Saturation                     100 / 100
 
-In IGCC, select Custom. For Brightness Enhancement, switch from
-All Colors to individual RGB only if the UI offers that option.
-Keep Red, Green and Blue at the same values as the original/default
-profile. Repeat for Contrast Enhancement if individual channels are
-available. This avoids adding an unmeasured red/green/blue cast.
-
-Why no invented numeric RGB offsets:
-The visible slider scale and neutral baseline vary by IGCC/driver/OEM
-version and display. Intel's documentation does not define a universal
-UHD 610 RGB brightness/contrast calibration. Some IGCC screenshots
-show a default value of 38, but that is not a guaranteed value for
-every device. Read the actual Default profile values on this PC and
-preserve them as the neutral starting point.
+Apply these values in IGCC Custom color controls, selecting individual
+Red, Green and Blue channels for each control group. These are the
+user's chosen tuning values, not a claim of measured colorimeter
+calibration. Preserve the exact values above when documenting or
+rebuilding this profile.
 
 NVIDIA-INSPIRED COLOR SCIENCE
 -----------------------------
