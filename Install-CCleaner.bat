@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "SCRIPT=%~dp0ccleaner\Install-CCleaner.ps1"
+set "SCRIPT=%~dp0ccleaner\Install-CCleaner-Automatic.ps1"
 if not exist "%SCRIPT%" (
     echo [ERROR] Cannot find "%SCRIPT%".
     echo Extract the complete windows-tools repository before running this installer.
