@@ -3,9 +3,8 @@
 [CmdletBinding()]
 param()
 
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 $rootPath = 'SYSTEM\CurrentControlSet\Control\Power\PowerSettings'
-$registryRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerSettings'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $documents = [Environment]::GetFolderPath('MyDocuments')
 if ([string]::IsNullOrWhiteSpace($documents) -or -not (Test-Path -LiteralPath $documents)) {
@@ -13,6 +12,9 @@ if ([string]::IsNullOrWhiteSpace($documents) -or -not (Test-Path -LiteralPath $d
 }
 $backupPath = Join-Path $documents "PowerSettings-Backup-$stamp.reg"
 $logPath = Join-Path $documents "PowerSettings-Unhide-$stamp.log"
+$beforeAudit = Join-Path $documents "PowerSettings-Before-$stamp.txt"
+$afterAudit = Join-Path $documents "PowerSettings-After-$stamp.txt"
+$hideFlag = [uint32]1
 
 function Write-Log {
     param([string]$Message)
@@ -21,69 +23,134 @@ function Write-Log {
     Write-Host $Message
 }
 
-function Test-AttributesTwo {
-    param([string]$SubKeyPath)
-    $key = $null
+function Format-NativeError {
+    param([uint32]$Code)
     try {
-        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($SubKeyPath, $false)
-        if ($null -eq $key) { return $false }
-        if ($key.GetValueKind('Attributes') -ne [Microsoft.Win32.RegistryValueKind]::DWord) { return $false }
-        return ([int]$key.GetValue('Attributes', -1) -eq 2)
+        $message = (New-Object System.ComponentModel.Win32Exception([int]$Code)).Message
     }
-    catch { return $false }
-    finally { if ($null -ne $key) { $key.Dispose() } }
+    catch {
+        $message = 'No system message available.'
+    }
+    return ('Win32 error {0} (0x{0:X8}): {1}' -f $Code, $message)
 }
 
-function Set-AttributesTwo {
-    param([string]$SubKeyPath)
-    $fullKey = "HKLM\$SubKeyPath"
-    $lastError = ''
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $nativeOutput = @(& "$env:SystemRoot\System32\reg.exe" add $fullKey /v Attributes /t REG_DWORD /d 2 /f 2>&1)
-        $nativeExit = $LASTEXITCODE
-        if (Test-AttributesTwo -SubKeyPath $SubKeyPath) {
-            return $true
-        }
-        $lastError = (($nativeOutput | ForEach-Object { "$_" }) -join ' ').Trim()
-        if ([string]::IsNullOrWhiteSpace($lastError)) {
-            $lastError = "reg.exe exit code $nativeExit; read-back did not equal REG_DWORD 2"
-        }
-        Start-Sleep -Milliseconds 250
+function Get-ApiAttributes {
+    param([guid]$SubGroupGuid, [Nullable[guid]]$SettingGuid)
+    if ($null -eq $SettingGuid) {
+        return [FlashPowerNative]::PowerReadSettingAttributes([ref]$SubGroupGuid, [IntPtr]::Zero)
     }
-    Write-Log "FAILED: $fullKey :: $lastError"
-    return $false
+    $setting = [guid]$SettingGuid
+    return [FlashPowerNative]::PowerReadSettingAttributes([IntPtr]::Zero, [ref]$setting)
+}
+
+function Set-ApiAttributesVisible {
+    param(
+        [guid]$SubGroupGuid,
+        [Nullable[guid]]$SettingGuid,
+        [string]$RegistryPath
+    )
+
+    [uint32]$current = Get-ApiAttributes -SubGroupGuid $SubGroupGuid -SettingGuid $SettingGuid
+    [uint32]$desired = $current -band 0xFFFFFFFE
+
+    if (($current -band $hideFlag) -eq 0) {
+        return [pscustomobject]@{ Success = $true; Changed = $false; Error = '' }
+    }
+
+    if ($null -eq $SettingGuid) {
+        [uint32]$result = [FlashPowerNative]::PowerWriteSettingAttributes([ref]$SubGroupGuid, [IntPtr]::Zero, $desired)
+    }
+    else {
+        $setting = [guid]$SettingGuid
+        [uint32]$result = [FlashPowerNative]::PowerWriteSettingAttributes([ref]$SubGroupGuid, [ref]$setting, $desired)
+    }
+
+    if ($result -ne 0) {
+        return [pscustomobject]@{ Success = $false; Changed = $false; Error = (Format-NativeError $result) }
+    }
+
+    Start-Sleep -Milliseconds 30
+    [uint32]$after = Get-ApiAttributes -SubGroupGuid $SubGroupGuid -SettingGuid $SettingGuid
+    if (($after -band $hideFlag) -ne 0) {
+        return [pscustomobject]@{
+            Success = $false
+            Changed = $true
+            Error = "PowerWriteSettingAttributes returned ERROR_SUCCESS, but PowerReadSettingAttributes still reports HIDE (attributes=$after)."
+        }
+    }
+
+    return [pscustomobject]@{ Success = $true; Changed = $true; Error = '' }
 }
 
 New-Item -ItemType File -Path $logPath -Force | Out-Null
-Write-Log 'FLASH POWER SETTINGS VISIBILITY ENFORCER v5.0'
-Write-Log 'Target: explicit REG_DWORD Attributes = 2 on every GUID subgroup and direct GUID setting key.'
-Write-Log "Backup destination: $backupPath"
+Write-Log 'FLASH POWER SETTINGS VISIBILITY ENFORCER v6.0 - POWRPROF WIN32 API'
+Write-Log 'Visibility rule: clear POWER_ATTRIBUTE_HIDE (0x00000001); preserve all other attribute bits.'
+Write-Log 'No registry Attributes=2 assumption is used. The documented Win32 API uses POWER_ATTRIBUTE_HIDE=1.'
 
 $regExe = Join-Path $env:SystemRoot 'System32\reg.exe'
 $backupOutput = @(& $regExe export "HKLM\$rootPath" $backupPath /y 2>&1)
 $backupExit = $LASTEXITCODE
 if ($backupExit -ne 0 -or -not (Test-Path -LiteralPath $backupPath)) {
-    Write-Log "FATAL: registry backup failed (exit $backupExit). No registry values were changed."
-    $backupOutput | ForEach-Object { Write-Log "$_" }
+    Write-Log "FATAL: registry backup failed (exit $backupExit). No power attributes were changed."
+    foreach ($line in $backupOutput) { Write-Log "$line" }
     Write-Log "Log: $logPath"
     exit 2
 }
-Write-Log "Backup created: $backupPath"
+Write-Log "Registry backup created: $backupPath"
 
+$powercfg = Join-Path $env:SystemRoot 'System32\powercfg.exe'
+try {
+    $before = @(& $powercfg /qh 2>&1)
+    $beforeExit = $LASTEXITCODE
+    $before | Set-Content -LiteralPath $beforeAudit -Encoding UTF8
+    Write-Log "Before audit: $beforeAudit (powercfg /qh exit: $beforeExit)"
+}
+catch {
+    Write-Log "WARNING: pre-change powercfg audit failed: $($_.Exception.Message)"
+}
+
+$source = @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class FlashPowerNative
+{
+    [DllImport("powrprof.dll", EntryPoint = "PowerWriteSettingAttributes", ExactSpelling = true)]
+    public static extern UInt32 PowerWriteSettingAttributes(ref Guid SubGroupGuid, IntPtr PowerSettingGuid, UInt32 Attributes);
+
+    [DllImport("powrprof.dll", EntryPoint = "PowerWriteSettingAttributes", ExactSpelling = true)]
+    public static extern UInt32 PowerWriteSettingAttributes(ref Guid SubGroupGuid, ref Guid PowerSettingGuid, UInt32 Attributes);
+
+    [DllImport("powrprof.dll", EntryPoint = "PowerReadSettingAttributes", ExactSpelling = true)]
+    public static extern UInt32 PowerReadSettingAttributes(ref Guid SubGroupGuid, IntPtr PowerSettingGuid);
+
+    [DllImport("powrprof.dll", EntryPoint = "PowerReadSettingAttributes", ExactSpelling = true)]
+    public static extern UInt32 PowerReadSettingAttributes(IntPtr SubGroupGuid, ref Guid PowerSettingGuid);
+}
+'@
+
+try {
+    Add-Type -TypeDefinition $source -Language CSharp -ErrorAction Stop
+}
+catch {
+    Write-Log "FATAL: could not bind powrprof.dll Win32 APIs: $($_.Exception.Message)"
+    Write-Log "Backup retained: $backupPath"
+    Write-Log "Log: $logPath"
+    exit 3
+}
+
+$targets = New-Object 'System.Collections.Generic.List[object]'
+$enumerationFailures = New-Object 'System.Collections.Generic.List[string]'
 $root = $null
-$targets = New-Object 'System.Collections.Generic.List[string]'
 try {
     $root = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($rootPath, $false)
-    if ($null -eq $root) { throw "Cannot enumerate HKLM\$rootPath." }
+    if ($null -eq $root) { throw "Cannot open HKLM\$rootPath for enumeration." }
 
-    $enumerationFailures = New-Object 'System.Collections.Generic.List[string]'
     foreach ($groupName in $root.GetSubKeyNames()) {
         $groupGuid = [guid]::Empty
         if (-not [guid]::TryParse($groupName, [ref]$groupGuid)) { continue }
 
         $groupPath = "$rootPath\$groupName"
-        [void]$targets.Add($groupPath)
-
         $groupKey = $null
         try {
             $groupKey = $root.OpenSubKey($groupName, $false)
@@ -91,10 +158,29 @@ try {
                 [void]$enumerationFailures.Add("HKLM\$groupPath")
                 continue
             }
+
+            $settingGuids = New-Object 'System.Collections.Generic.List[guid]'
             foreach ($settingName in $groupKey.GetSubKeyNames()) {
                 $settingGuid = [guid]::Empty
-                if (-not [guid]::TryParse($settingName, [ref]$settingGuid)) { continue }
-                [void]$targets.Add("$groupPath\$settingName")
+                if ([guid]::TryParse($settingName, [ref]$settingGuid)) {
+                    [void]$settingGuids.Add($settingGuid)
+                }
+            }
+
+            [void]$targets.Add([pscustomobject]@{
+                Kind = 'Subgroup'
+                SubGroupGuid = $groupGuid
+                SettingGuid = $null
+                Path = "HKLM\$groupPath"
+            })
+
+            foreach ($settingGuid in $settingGuids) {
+                [void]$targets.Add([pscustomobject]@{
+                    Kind = 'Setting'
+                    SubGroupGuid = $groupGuid
+                    SettingGuid = $settingGuid
+                    Path = "HKLM\$groupPath\$($settingGuid.ToString())"
+                })
             }
         }
         catch {
@@ -110,72 +196,113 @@ catch {
     if ($null -ne $root) { $root.Dispose() }
     Write-Log "Backup retained: $backupPath"
     Write-Log "Log: $logPath"
-    exit 3
+    exit 4
 }
 finally {
     if ($null -ne $root) { $root.Dispose() }
 }
 
 if ($enumerationFailures.Count -gt 0) {
-    Write-Log 'FATAL: enumeration was incomplete; refusing to claim full coverage or modify a partial set.'
-    foreach ($item in $enumerationFailures) { Write-Log "ENUMERATION FAILURE: $item" }
+    Write-Log 'FATAL: enumeration was incomplete; no power attributes were changed.'
+    foreach ($failure in $enumerationFailures) { Write-Log "ENUMERATION FAILURE: $failure" }
     Write-Log "Backup retained: $backupPath"
     Write-Log "Log: $logPath"
-    exit 3
-}
-
-$targets = @($targets | Sort-Object -Unique)
-Write-Log "GUID registry keys discovered: $($targets.Count)"
-if ($targets.Count -eq 0) {
-    Write-Log 'FATAL: no GUID subgroup or setting keys were discovered. Nothing was changed.'
     exit 4
 }
 
-$writeFailures = 0
-$alreadyCorrect = 0
-$writeAttempts = 0
-foreach ($target in $targets) {
-    if (Test-AttributesTwo -SubKeyPath $target) {
-        $alreadyCorrect++
-        continue
-    }
-    $writeAttempts++
-    if (-not (Set-AttributesTwo -SubKeyPath $target)) {
-        $writeFailures++
-    }
-}
-
-$verified = 0
-$verificationFailures = New-Object 'System.Collections.Generic.List[string]'
-foreach ($target in $targets) {
-    if (Test-AttributesTwo -SubKeyPath $target) {
-        $verified++
-    }
-    else {
-        [void]$verificationFailures.Add("HKLM\$target")
-    }
-}
-
-Write-Log '---------------- FINAL READ-BACK ----------------'
-Write-Log "GUID keys discovered: $($targets.Count)"
-Write-Log "Already correct before writes: $alreadyCorrect"
-Write-Log "Keys requiring write: $writeAttempts"
-Write-Log "Write failures: $writeFailures"
-Write-Log "Verified REG_DWORD 2: $verified / $($targets.Count)"
-Write-Log "Verification failures: $($verificationFailures.Count)"
-
-if ($verificationFailures.Count -gt 0) {
-    Write-Log 'FAILED KEYS (exact registry paths):'
-    foreach ($failedPath in $verificationFailures) { Write-Log "  $failedPath" }
-    Write-Log 'No registry permissions or ownership were forcibly changed.'
-    Write-Log "Backup: $backupPath"
-    Write-Log "Log: $logPath"
+$subgroups = @($targets | Where-Object { $_.Kind -eq 'Subgroup' })
+$settings = @($targets | Where-Object { $_.Kind -eq 'Setting' })
+Write-Log "GUID subgroups scanned: $($subgroups.Count)"
+Write-Log "GUID settings scanned: $($settings.Count)"
+if ($targets.Count -eq 0) {
+    Write-Log 'FATAL: no GUID power-setting keys were discovered.'
     exit 5
 }
 
-Write-Log 'SUCCESS: every discovered GUID subgroup and direct GUID setting key passed REG_DWORD Attributes=2 read-back verification.'
-Write-Log 'Only visibility attributes were changed. AC/DC power-plan values and CSEnabled were not changed.'
-Write-Log 'Close and reopen the Advanced Power Options dialog to refresh its displayed settings.'
+$changedSubgroups = 0
+$changedSettings = 0
+$alreadyVisibleSubgroups = 0
+$alreadyVisibleSettings = 0
+$failures = New-Object 'System.Collections.Generic.List[string]'
+
+foreach ($target in $targets) {
+    try {
+        $result = Set-ApiAttributesVisible -SubGroupGuid $target.SubGroupGuid -SettingGuid $target.SettingGuid -RegistryPath $target.Path
+        if (-not $result.Success) {
+            [void]$failures.Add("$($target.Path) :: $($result.Error)")
+            continue
+        }
+
+        if ($target.Kind -eq 'Subgroup') {
+            if ($result.Changed) { $changedSubgroups++ } else { $alreadyVisibleSubgroups++ }
+        }
+        else {
+            if ($result.Changed) { $changedSettings++ } else { $alreadyVisibleSettings++ }
+        }
+    }
+    catch {
+        [void]$failures.Add("$($target.Path) :: $($_.Exception.Message)")
+    }
+}
+
+$verifySubgroups = 0
+$verifySettings = 0
+$verifyFailures = New-Object 'System.Collections.Generic.List[string]'
+foreach ($target in $targets) {
+    try {
+        [uint32]$attributes = Get-ApiAttributes -SubGroupGuid $target.SubGroupGuid -SettingGuid $target.SettingGuid
+        if (($attributes -band $hideFlag) -eq 0) {
+            if ($target.Kind -eq 'Subgroup') { $verifySubgroups++ } else { $verifySettings++ }
+        }
+        else {
+            [void]$verifyFailures.Add("$($target.Path) :: POWER_ATTRIBUTE_HIDE remains set (attributes=$attributes)")
+        }
+    }
+    catch {
+        [void]$verifyFailures.Add("$($target.Path) :: read-back exception: $($_.Exception.Message)")
+    }
+}
+
+Write-Log '---------------- WIN32 API VERIFICATION ----------------'
+Write-Log "Subgroup attributes changed: $changedSubgroups"
+Write-Log "Setting attributes changed: $changedSettings"
+Write-Log "Subgroups already visible: $alreadyVisibleSubgroups"
+Write-Log "Settings already visible: $alreadyVisibleSettings"
+Write-Log "Subgroups verified visible: $verifySubgroups / $($subgroups.Count)"
+Write-Log "Settings verified visible: $verifySettings / $($settings.Count)"
+Write-Log "Write/API failures: $($failures.Count)"
+Write-Log "Verification failures: $($verifyFailures.Count)"
+
+if ($failures.Count -gt 0) {
+    Write-Log 'WIN32 API FAILURES:'
+    foreach ($failure in $failures) { Write-Log "  $failure" }
+}
+if ($verifyFailures.Count -gt 0) {
+    Write-Log 'WIN32 API VERIFICATION FAILURES:'
+    foreach ($failure in $verifyFailures) { Write-Log "  $failure" }
+}
+
+try {
+    $after = @(& $powercfg /qh 2>&1)
+    $afterExit = $LASTEXITCODE
+    $after | Set-Content -LiteralPath $afterAudit -Encoding UTF8
+    Write-Log "After audit: $afterAudit (powercfg /qh exit: $afterExit)"
+}
+catch {
+    Write-Log "WARNING: post-change powercfg audit failed: $($_.Exception.Message)"
+}
+
+if ($failures.Count -gt 0 -or $verifyFailures.Count -gt 0) {
+    Write-Log 'FAILED: one or more attributes could not be made visibly unhidden through powrprof.dll.'
+    Write-Log "Backup: $backupPath"
+    Write-Log "Log: $logPath"
+    exit 6
+}
+
+Write-Log 'SUCCESS: every discovered subgroup and setting has POWER_ATTRIBUTE_HIDE cleared according to PowerReadSettingAttributes.'
+Write-Log 'The API verification checks the documented visibility flag, not an undocumented requirement that Attributes equal 2.'
+Write-Log 'Only power-setting visibility attributes were changed; AC/DC plan values and CSEnabled were not changed.'
+Write-Log 'Close and reopen Advanced Power Options to refresh the UI. A reboot is not normally required.'
 Write-Log "Backup: $backupPath"
 Write-Log "Log: $logPath"
 exit 0
