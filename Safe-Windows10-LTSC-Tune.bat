@@ -9,7 +9,7 @@ rem
 rem This script changes ONLY the AC processor minimum and maximum values on a
 rem duplicate of the currently active power plan. The original plan is preserved.
 rem It does not change services, registry policy, Defender, Firewall, Update,
-rem startup, drivers, memory/pagefile, networking, sleep, hibernation, or files.
+rem startup, drivers, memory/pagefile, networking, sleep, hibernation, or user files.
 rem Processor boost, EPP, cooling, core parking, scheduler and DC values remain
 rem Windows/device managed.
 rem
@@ -110,8 +110,12 @@ if not exist "%BACKUP_ROOT%\" (
     pause
     exit /b 6
 )
+set "BACKUP_TRY=0"
+:make_backup_folder
 if exist "%BACKUP%\" (
-    set "BACKUP=%BACKUP_ROOT%\%STAMP%-%RANDOM%-%RANDOM%"
+    set /a BACKUP_TRY+=1
+    set "BACKUP=%BACKUP_ROOT%\%STAMP%-%RANDOM%-%RANDOM%-%BACKUP_TRY%"
+    goto make_backup_folder
 )
 mkdir "%BACKUP%" >nul 2>&1
 if not exist "%BACKUP%\" (
@@ -173,13 +177,24 @@ echo.
 echo [INFO] Setting AC minimum processor state to 5 percent...
 powercfg.exe /setacvalueindex %NEWGUID% %SUB_PROCESSOR% %MINIMUM% 5 >nul 2>&1
 if errorlevel 1 goto tuning_failed
-echo [OK] AC minimum processor state set.
+echo [OK] AC minimum processor state command succeeded.
+call :verify_setting "%NEWGUID%" "%SUB_PROCESSOR%" "%MINIMUM%" 5
+if errorlevel 1 (
+    echo [ERROR] AC minimum processor state read-back verification failed.
+    goto tuning_failed
+)
 
 echo [INFO] Setting AC maximum processor state to 100 percent...
 powercfg.exe /setacvalueindex %NEWGUID% %SUB_PROCESSOR% %MAXIMUM% 100 >nul 2>&1
 if errorlevel 1 goto tuning_failed
-echo [OK] AC maximum processor state set.
+echo [OK] AC maximum processor state command succeeded.
+call :verify_setting "%NEWGUID%" "%SUB_PROCESSOR%" "%MAXIMUM%" 100
+if errorlevel 1 (
+    echo [ERROR] AC maximum processor state read-back verification failed.
+    goto tuning_failed
+)
 
+echo [OK] Both processor settings passed read-back verification.
 echo.
 echo [INFO] Activating the copied power plan...
 powercfg.exe /setactive %NEWGUID% >nul 2>&1
@@ -252,10 +267,11 @@ echo Backup folder: "%BACKUP%"
 pause
 exit /b 10
 
-:setsetting
-rem Retained as a helper for compatible extensions; not used by this version.
-powercfg.exe /setacvalueindex %NEWGUID% %SUB_PROCESSOR% %~1 %~2 >nul 2>&1
-exit /b %errorlevel%
+:verify_setting
+set "ACTUAL_VALUE="
+for /f "delims=" %%V in ('powershell.exe -NoProfile -NonInteractive -Command "$s = powercfg.exe /getacvalueindex %~1 %~2 %~3 2^>$null | Out-String; if ($s -match '0x([0-9a-fA-F]{8})') { [Convert]::ToUInt32($Matches[1],16) }" 2^>nul') do set "ACTUAL_VALUE=%%V"
+if not "%ACTUAL_VALUE%"=="%~4" exit /b 1
+exit /b 0
 
 :validate_guid
 powershell.exe -NoProfile -NonInteractive -Command "if ('%~1' -match '^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$') { exit 0 } else { exit 1 }" >nul 2>&1
