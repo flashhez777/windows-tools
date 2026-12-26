@@ -27,8 +27,8 @@ function FetchDomains($source){
 }
 function CustomLines([string[]]$lines){$o=[Collections.Generic.List[string]]::new();$inside=$false;foreach($line in $lines){if($line -eq $StartMarker){$inside=$true;continue};if($line -eq $EndMarker){$inside=$false;continue};if(-not $inside){$o.Add($line)}};return ,$o}
 function AddUpdateTask{
- $engineDir=Join-Path $BaseDir 'Engine';New-Item -ItemType Directory -Path $engineDir -Force|Out-Null
- $script=Join-Path $engineDir 'Install-Flash-Hosts.ps1';Copy-Item (Join-Path $PSScriptRoot 'Install-Flash-Hosts.ps1') $script -Force;Copy-Item $ConfigPath (Join-Path $engineDir 'sources.json') -Force
+ $engineDir=Join-Path $BaseDir 'Engine';$engineConfig=Join-Path $engineDir 'config';New-Item -ItemType Directory -Path $engineConfig -Force|Out-Null
+ $script=Join-Path $engineDir 'Install-Flash-Hosts.ps1';Copy-Item (Join-Path $PSScriptRoot 'Install-Flash-Hosts.ps1') $script -Force;Copy-Item $ConfigPath (Join-Path $engineConfig 'sources.json') -Force
  $action=New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$script+'" -Mode Update -NoSchedule')
  $trigger=New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '4:15AM';$principal=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
  $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
