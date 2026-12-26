@@ -15,6 +15,33 @@ function Normalize-GamePath([string]$Path) {
     $Path=$Path.Trim([char]34).Trim([char]39).Trim()
     return $Path
 }
+function Resolve-Witcher3GameRoot([string]$Path) {
+    $Path=Normalize-GamePath $Path
+    if([string]::IsNullOrWhiteSpace($Path)){return $Path}
+
+    # Users commonly paste the DX12 executable instead of its containing game
+    # directory. Convert ...\\bin\\x64_dx12\\witcher3.exe (or x64) to ...\\.
+    if(Test-Path -LiteralPath $Path -PathType Leaf) {
+        if([IO.Path]::GetFileName($Path) -ine 'witcher3.exe') {
+            throw "Expected the Witcher 3 game directory or witcher3.exe, but received a file path: $Path"
+        }
+        $architectureDir=Split-Path -Leaf (Split-Path -Parent $Path)
+        if($architectureDir -notin @('x64','x64_dx12')) {
+            throw "The executable must be inside bin\\x64 or bin\\x64_dx12: $Path"
+        }
+        $binDir=Split-Path -Parent (Split-Path -Parent $Path)
+        if((Split-Path -Leaf $binDir) -ine 'bin') {
+            throw "Could not resolve the Witcher 3 bin directory from: $Path"
+        }
+        $gameRoot=Split-Path -Parent $binDir
+        if(-not (Test-Path -LiteralPath $gameRoot -PathType Container)) {
+            throw "Resolved Witcher 3 game directory does not exist: $gameRoot"
+        }
+        Write-Host "Detected executable path; using game directory: $gameRoot"
+        return (Resolve-Path -LiteralPath $gameRoot).Path
+    }
+    return $Path
+}
 function Find-VsWhere {
     @("$ProgramFilesX86\Microsoft Visual Studio\Installer\vswhere.exe","$env:ProgramFiles\Microsoft Visual Studio\Installer\vswhere.exe") |
         Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -82,7 +109,7 @@ try {
     Write-Host '==> Detecting The Witcher 3'
     if(-not $GamePath){$GamePath=Find-GameInstall}
     if(-not $GamePath){$GamePath=Read-Host 'Enter full Witcher 3 game directory'}
-    $GamePath=Normalize-GamePath $GamePath
+    $GamePath=Resolve-Witcher3GameRoot $GamePath
     if(-not (Test-Path -LiteralPath $GamePath -PathType Container)){throw "Game directory does not exist or its drive is unavailable: $GamePath"}
     $GamePath=(Resolve-Path -LiteralPath $GamePath).Path
     if(-not ((Test-Path (Join-Path $GamePath 'bin\x64')) -or (Test-Path (Join-Path $GamePath 'bin\x64_dx12')))){throw "Not a Witcher 3 directory: $GamePath"}
