@@ -23,7 +23,7 @@ Installation registers **Flash Hosts - Weekly Update**, running Sundays at 04:15
 Run `Restore-Original-Hosts.bat` as administrator. It restores the newest timestamped backup and removes the scheduled task. Backups are retained.
 
 ## Maximum profile: scope and trade-offs
-Blocks known advertising, tracking, analytics, telemetry, fingerprinting-related, malware, phishing, scam, and unwanted domains. HOSTS filtering cannot eliminate all telemetry or fingerprinting: first-party and same-domain tracking, IP-literal connections, encrypted DNS that bypasses the Windows resolver, and non-domain techniques can evade it.
+Blocks known advertising, tracking, analytics, telemetry, fingerprinting-related, malware, phishing, scam, and unwanted domains. HOSTS filtering cannot eliminate all telemetry or fingerprinting: first-party and same-domain tracking, IP-literal connections, encrypted DNS that bypasses the Windows resolver, and non-domain techniques can evade it. HaGeZi explicitly warns that its legacy HOSTS format is incomplete by design: it must enumerate subdomains individually and cannot reliably cover generic, dynamic, or newly created subdomains. The full modern DNS/adblock formats provide broader coverage but cannot be installed directly as a standard Windows HOSTS file. The TIF feed can also make the generated file substantially larger.
 
 Aggressive lists can break Windows, Microsoft Store, Xbox, games, browser sign-in, updates, and third-party application features. If something breaks, restore the original HOSTS file before troubleshooting. The updater does not automatically whitelist domains or modify DNS-over-HTTPS.
 
