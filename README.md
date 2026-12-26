@@ -1,8 +1,47 @@
 # windows-tools
 
-Windows setup utilities maintained by [flashhez777](https://github.com/flashhez777).
+Windows setup, development, power-management, and game-integration utilities maintained by [flashhez777](https://github.com/flashhez777).
 
-## Visual Studio Code development installer
+## Repository contents
+
+| Tool / asset | Purpose | Entry point |
+|---|---|---|
+| [Flash Windows Developer Tools](#flash-windows-developer-tools) | Installs stable and development builds of Node.js, FFmpeg, and Python. | `Install-DevTools.bat` |
+| [VS Code development environment](#visual-studio-code-development-environment) | Provisions VS Code, Visual Studio Build Tools, language toolchains, extensions, and workspace templates. | `Install-VSCode.bat` |
+| [Unhide all advanced power settings](#unhide-all-advanced-power-settings) | Uses the Windows power-management API to expose registered power settings. | `Unhide-All-Power-Settings.bat` |
+| [Restore default power schemes](#restore-default-power-schemes) | Exports existing schemes, then optionally runs Microsoft's default-scheme reset. | `Restore-Default-PowerSchemes.ps1` |
+| [CCleaner Free automation](#ccleaner-free-install-and-daily-cleaning) | Installs CCleaner and optionally schedules conservative daily cleaning. | `Install-CCleaner.bat` |
+| [Witcher 3 Steam registration files](#the-witcher-3-steam-reference-files) | Steam app registration and manifest reference files for AppID 292030. | `Witcher3-Steam-Complete-Registration.reg`, `appmanifest_292030.acf` |
+
+Other repository assets:
+- `GMM.reg` — Windows registry configuration file. Inspect its contents before importing.
+- `Intel-UHD-IGCC-Color-Profile.txt` — Intel UHD Graphics Command Center color-profile/reference settings.
+- `highperformance.pow` — exported Windows power-scheme file; import with `powercfg /import` if appropriate for the target system.
+- `LICENSE` — repository license.
+
+## Flash Windows Developer Tools
+
+The installer provisions separate stable and development channels:
+
+- Node.js LTS and the latest available pre-release/nightly build.
+- FFmpeg release essentials and FFmpeg Git-master essentials.
+- Python stable and, when discoverable, the current CPython pre-release.
+
+Downloads are checked against the publisher-provided SHA-256 metadata before extraction. Installed tools are placed under `%LOCALAPPDATA%\Flash\DevTools`; the installer updates the current user's PATH and creates explicit development-channel command shims. It does not uninstall existing global installations.
+
+### Install
+
+1. Download or clone this repository.
+2. Keep `Install-DevTools.bat` and `Install-DevTools.ps1` in the same directory.
+3. Run `Install-DevTools.bat`.
+4. Review the log at `%TEMP%\Flash-DevTools-Installer.log` if setup fails.
+5. Open a new terminal after successful installation so the updated PATH is loaded.
+
+Stable commands include `node`, `npm`, `ffmpeg`, `ffprobe`, and `python`. Development-channel shims include `node-dev`, `npm-dev`, `ffmpeg-dev`, `ffprobe-dev`, and `python-dev` when the corresponding pre-release runtime is available.
+
+The installer requires network access to the official Node.js, Python, and FFmpeg distribution endpoints. It uses PowerShell web requests with curl.exe fallback where available. A successful source review is not a substitute for testing the installer on the target Windows system.
+
+## Visual Studio Code development environment
 
 The VS Code installer provisions a Windows development environment with:
 
@@ -17,7 +56,7 @@ The VS Code installer provisions a Windows development environment with:
 ### Install
 
 1. Download and extract this repository, or clone it with Git.
-2. Run Install-VSCode.bat.
+2. Run `Install-VSCode.bat`.
 3. Approve the Windows UAC prompt when Visual Studio Build Tools are installed.
 4. Open a project folder in VS Code.
 
@@ -54,24 +93,69 @@ Windows 10/11 protects the modern per-user default-app choice (UserChoice). The 
 
 The PowerShell installer supports:
 
-- -SkipBuildTools — install VS Code, extensions, and workspace template without installing MSVC/.NET Framework build components.
-- -SkipExtensions — do not install the extension list.
-- -SkipLanguageToolchains — skip Git and language/toolchain dependencies.
-- -NoLaunch — do not open VS Code after setup.
-- -NoFileAssociations — skip file-type registrations while retaining the context-menu integration.
-- -NoContextMenu — skip Explorer context-menu entries.
+- `-SkipBuildTools` — install VS Code, extensions, and workspace template without installing MSVC/.NET Framework build components.
+- `-SkipExtensions` — do not install the extension list.
+- `-SkipLanguageToolchains` — skip Git and language/toolchain dependencies.
+- `-NoLaunch` — do not open VS Code after setup.
+- `-NoFileAssociations` — skip file-type registrations while retaining the context-menu integration.
+- `-NoContextMenu` — skip Explorer context-menu entries.
 
 Example:
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\vscode\Install-VSCode.ps1 -NoLaunch
 
-See vscode/README.md for implementation details and troubleshooting.
+See [vscode/README.md](vscode/README.md) for implementation details and troubleshooting.
 
+## Unhide all advanced power settings
 
+`Unhide-All-Power-Settings.bat` launches the companion `Unhide-All-Power-Settings.ps1` engine. The current v7 implementation uses the native `PowerWriteSettingAttributes` and `PowerReadSettingAttributes` functions from Windows `powrprof.dll`.
 
+### Run
 
-## CCleaner Free automatic installer and scheduled cleaning
+1. Download **both** `Unhide-All-Power-Settings.bat` and `Unhide-All-Power-Settings.ps1`.
+2. Keep both files in the same folder.
+3. Run the BAT launcher. It requests administrator elevation.
+4. Review the console summary and generated log/audit files.
 
-Run Install-CCleaner.bat from an extracted repository. It downloads and verifies the official CCleaner installer, installs it silently, then opens the one-time Custom Clean review and offers to register daily cleaning at 03:00. You must review/save the in-app selections and type ENABLE; CCleaner does not expose a supported CLI to configure all its cleaning checkboxes externally.
+The engine enumerates registered power-setting subgroup and setting GUIDs, backs up the PowerSettings registry tree, records a before/after `powercfg /qh` audit, writes the visibility attribute, and checks the result through both the Windows API and independent registry read-back. The target visibility attribute is `REG_DWORD 2`. It retries failed API operations and reports specific failures rather than silently claiming success.
 
-See ccleaner/README.md for the conservative profile, exact behavior, logs, and disable instructions.
+**Scope and limitations:**
+- This changes visibility metadata for registered power settings; it does not change active power-plan AC/DC values.
+- Exposing a setting does not create hardware, firmware, driver, or platform support for a feature that the system does not implement.
+- The script does not forcibly take ownership of protected registry keys or rewrite their ACLs.
+- A successful source/static review does not establish runtime success on every Windows build or OEM platform. Check the script's final verification result and log on the target PC.
+
+## Restore default power schemes
+
+Run `Restore-Default-PowerSchemes.ps1` in PowerShell. It supports Windows 10 and Windows 11 and requests administrator elevation when needed.
+
+**Important:** `powercfg -restoredefaultschemes` resets the built-in power schemes and removes custom power schemes. Before asking for confirmation, the script exports each currently listed scheme to a timestamped folder under Documents and writes a backup manifest. It then requires the exact confirmation word `RESTORE`. If confirmed, it runs the reset and verifies that the default Balanced scheme exists afterward.
+
+To import an exported scheme later:
+
+    powercfg /import "FULL_PATH_TO_BACKUP.pow"
+
+The backup is a recovery aid, not an automatic rollback. Review the script's warning and backup location before confirming the reset.
+
+## CCleaner Free install and daily cleaning
+
+Run `Install-CCleaner.bat` from an extracted repository. It downloads and verifies the official CCleaner installer, installs it silently, then opens the one-time Custom Clean review and offers to register daily cleaning at 03:00. You must review/save the in-app selections and type ENABLE; CCleaner does not expose a supported CLI to configure all its cleaning checkboxes externally.
+
+See [ccleaner/README.md](ccleaner/README.md) for the conservative profile, exact behavior, logs, and disable instructions.
+
+## The Witcher 3 Steam reference files
+
+The repository includes two Steam metadata/registration files for The Witcher 3: Wild Hunt (Steam AppID `292030`):
+
+- `Witcher3-Steam-Complete-Registration.reg` — registry entries for Steam's game registration.
+- `appmanifest_292030.acf` — Steam app manifest reference.
+
+These are configuration/reference files, not a game installer or a game executable. Review paths and values against the actual Steam library before importing or placing either file. Do not overwrite an existing Steam app manifest without first backing it up.
+
+## General safety and compatibility
+
+- Read each script and its local documentation before running it, especially scripts that modify system configuration.
+- Run administrative tools only when their requested changes are understood.
+- Backups reduce recovery risk but do not guarantee rollback in every Windows/OEM configuration.
+- Windows editions, build numbers, architectures, installed drivers, firmware, and vendor policies can affect behavior.
+- Unless a section explicitly says otherwise, repository publication and static source inspection should not be interpreted as proof of successful runtime testing on every supported machine.
