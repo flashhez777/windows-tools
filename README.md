@@ -68,8 +68,9 @@ Example:
 See vscode/README.md for implementation details and troubleshooting.
 
 
-## CCleaner Free installer
 
-The repository includes a guarded CCleaner Free installer. It downloads the official setup package, verifies its Authenticode signature, installs silently, and creates a desktop shortcut. It does not trigger automatic cleaning or edit undocumented CCleaner preferences.
+## CCleaner Free installer and scheduled cleaning
 
-Run Install-CCleaner.bat from the repository root. See ccleaner/README.md for options, safety behavior, and troubleshooting.
+Install CCleaner with Install-CCleaner.bat. Optional daily cleaning can be enabled with ccleaner/Enable-CCleanerAutomation.ps1 after you review and save the Custom Clean selections in CCleaner. The schedule defaults to 03:00 local time. Personal and browser data are preserved only when their corresponding Custom Clean checkboxes remain disabled; the setup requires explicit confirmation before creating the task.
+
+See ccleaner/README.md for the conservative profile, exact behavior, logs, and disable instructions.
