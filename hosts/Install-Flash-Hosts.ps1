@@ -27,7 +27,8 @@ function FetchDomains($source){
 }
 function CustomLines([string[]]$lines){$o=[Collections.Generic.List[string]]::new();$inside=$false;foreach($line in $lines){if($line -eq $StartMarker){$inside=$true;continue};if($line -eq $EndMarker){$inside=$false;continue};if(-not $inside){$o.Add($line)}};return ,$o}
 function AddUpdateTask{
- $script=Join-Path $PSScriptRoot 'Install-Flash-Hosts.ps1'
+ $engineDir=Join-Path $BaseDir 'Engine';New-Item -ItemType Directory -Path $engineDir -Force|Out-Null
+ $script=Join-Path $engineDir 'Install-Flash-Hosts.ps1';Copy-Item (Join-Path $PSScriptRoot 'Install-Flash-Hosts.ps1') $script -Force;Copy-Item $ConfigPath (Join-Path $engineDir 'sources.json') -Force
  $action=New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$script+'" -Mode Update -NoSchedule')
  $trigger=New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '4:15AM';$principal=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
  $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
@@ -42,7 +43,9 @@ function InstallLists{
  foreach($line in $custom){$d=DomainFromLine $line;if($d){[void]$customSet.Add($d)}}
  $blocked=[Collections.Generic.List[string]]::new();$conflicts=0;foreach($d in $all){if($customSet.Contains($d)){$conflicts++}else{$blocked.Add($d)}}
  if($blocked.Count -lt 50000){throw 'Safety stop: too few effective domains after preserving custom HOSTS mappings.'}
- New-Item -ItemType Directory -Path $BackupDir -Force|Out-Null;$backup=Join-Path $BackupDir ('hosts-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.bak');Copy-Item $HostsPath $backup -Force
+ New-Item -ItemType Directory -Path $BackupDir -Force|Out-Null
+ $baseline=Get-ChildItem $BackupDir -Filter 'hosts-original-*.bak' -File -ErrorAction SilentlyContinue|Sort-Object LastWriteTime -Descending|Select-Object -First 1
+ if(-not $baseline){$backup=Join-Path $BackupDir ('hosts-original-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.bak');Copy-Item $HostsPath $backup -Force;Log "Original HOSTS baseline saved: $backup"}else{Log "Original HOSTS baseline retained: $($baseline.FullName)"}
  $lines=[Collections.Generic.List[string]]::new();foreach($line in $custom){$lines.Add($line)};if($lines.Count -gt 0 -and $lines[$lines.Count-1] -ne ''){$lines.Add('')}
  $lines.Add('# Flash Hosts generated section');$lines.Add("# Version: $Version");$lines.Add("# Updated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')");$lines.Add("# Sources: $($stats -join '; ')");$lines.Add("# Blocked domains: $($blocked.Count)");$lines.Add("# Existing custom mappings preserved on collision: $conflicts");$lines.Add($StartMarker)
  foreach($d in ($blocked|Sort-Object -Unique)){$lines.Add("0.0.0.0 $d")};$lines.Add($EndMarker)
@@ -54,7 +57,7 @@ function InstallLists{
  if($Mode -eq 'Install' -and -not $NoSchedule){AddUpdateTask}
 }
 function Restore{
- $b=Get-ChildItem $BackupDir -Filter 'hosts-*.bak' -File -ErrorAction SilentlyContinue|Sort-Object LastWriteTime -Descending|Select-Object -First 1;if(-not $b){throw "No backup found under $BackupDir"}
+ $b=Get-ChildItem $BackupDir -Filter 'hosts-original-*.bak' -File -ErrorAction SilentlyContinue|Sort-Object LastWriteTime -Descending|Select-Object -First 1;if(-not $b){throw "No backup found under $BackupDir"}
  $tmp=Join-Path (Split-Path $HostsPath -Parent) ('hosts.restore-'+[guid]::NewGuid().ToString('N')+'.tmp');Copy-Item $b.FullName $tmp -Force
  try{[IO.File]::Replace($tmp,$HostsPath,$null)}finally{if(Test-Path $tmp){Remove-Item $tmp -Force -ErrorAction SilentlyContinue}}
  Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue;Clear-DnsClientCache;Log "Restored from $($b.FullName); weekly task removed."
