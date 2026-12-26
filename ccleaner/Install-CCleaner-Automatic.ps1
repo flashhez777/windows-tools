@@ -11,12 +11,12 @@ $installerScript = Join-Path $PSScriptRoot 'Install-CCleaner.ps1'
 $automationScript = Join-Path $PSScriptRoot 'Enable-CCleanerAutomation.ps1'
 if (-not (Test-Path -LiteralPath $installerScript -PathType Leaf)) { throw "Missing installer script: $installerScript" }
 if (-not (Test-Path -LiteralPath $automationScript -PathType Leaf)) { throw "Missing automation script: $automationScript" }
-$arguments = @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',$installerScript)
-if ($Locale) { $arguments += @('-Locale',$Locale) }
-if ($KeepInstaller) { $arguments += '-KeepInstaller' }
-if ($NoDesktopShortcut) { $arguments += '-NoDesktopShortcut' }
+$argumentLine = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $installerScript
+if ($Locale) { $argumentLine += ' -Locale {0}' -f $Locale }
+if ($KeepInstaller) { $argumentLine += ' -KeepInstaller' }
+if ($NoDesktopShortcut) { $argumentLine += ' -NoDesktopShortcut' }
 Write-Host '=== Phase 1/2: download, verify, and silently install CCleaner ==='
-$process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList $arguments -Wait -PassThru
+$process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList $argumentLine -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw "CCleaner installation failed with exit code $($process.ExitCode). See %TEMP%\Flash-CCleaner-Installer.log." }
 Write-Host ''
 Write-Host '=== Phase 2/2: configure daily automatic cleaning ==='
