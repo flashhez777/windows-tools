@@ -2,9 +2,23 @@
   "schemaVersion": 1,
   "profile": "maximum",
   "sources": [
-    {"name":"HaGeZi Multi Ultimate","url":"https://raw.githubusercontent.com/hagezi/dns-blocklists/main/hosts/ultimate.txt","minimumDomains":50000,"required":true},
-    {"name":"HaGeZi Threat Intelligence Feeds","url":"https://raw.githubusercontent.com/hagezi/dns-blocklists/main/hosts/tif.txt","minimumDomains":10000,"required":false},
-    {"name":"StevenBlack Unified Hosts","url":"https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts","minimumDomains":20000,"required":false},
-    {"name":"WindowsSpyBlocker telemetry hosts","url":"https://raw.githubusercontent.com/crazy-max/WindowsSpyBlocker/master/data/hosts/spy.txt","minimumDomains":100,"required":false}
+    {
+      "name": "HaGeZi Multi Ultimate",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists-legacy/main/hosts/ultimate.txt",
+      "minimumDomains": 50000,
+      "required": true
+    },
+    {
+      "name": "HaGeZi Threat Intelligence Feeds",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists-legacy/main/hosts/tif.txt",
+      "minimumDomains": 10000,
+      "required": false
+    },
+    {
+      "name": "StevenBlack Unified Hosts",
+      "url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+      "minimumDomains": 20000,
+      "required": false
+    }
   ]
 }
