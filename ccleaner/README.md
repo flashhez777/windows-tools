@@ -1,8 +1,8 @@
-# CCleaner Free installer
+# CCleaner Free install and daily automation
 
-Installs the current official CCleaner Free release silently, verifies the downloaded installer's Authenticode signature, detects the installed executable, and creates a desktop shortcut for the current Windows user.
+This folder contains a signed-installer-verified CCleaner installer and an optional daily cleaning task.
 
-## Install
+## 1. Install CCleaner
 
 From the repository root, run:
 
@@ -10,32 +10,50 @@ From the repository root, run:
 
 Or run PowerShell directly:
 
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ccleaner\Install-CCleaner.ps1
-
-The script downloads from the official CCleaner download host, verifies a valid Authenticode signature from Piriform or Gen Digital, and runs the vendor-documented /S silent-install switch. UAC approval may be required because CCleaner normally installs under Program Files. Setup is silent after elevation is approved.
-
-## Options
-
-- -NoDesktopShortcut — install without creating the desktop shortcut.
-- -KeepInstaller — retain setup in %TEMP%\Flash-CCleaner-Setup.
-- -Locale 1051 — use Slovak locale (Windows LCID 1051). Other numeric Windows locale IDs are accepted.
-
-Example:
-
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ccleaner\Install-CCleaner.ps1 -Locale 1051
 
-## Safety and configuration
+The installer downloads the official setup package, verifies its Authenticode signature, and runs the vendor-documented silent installation switch. UAC approval may be required.
 
-- Does not run cleaning automatically.
-- Does not enable Registry Cleaner, scheduled cleaning, startup execution, or background tasks.
-- Does not change browser profiles, saved passwords, personal files, Windows services, or system policies.
-- Does not silently change CCleaner's in-app privacy, telemetry, update, or cleaning selections.
-- CCleaner's documented command-line interface supports silent installation and application launch/cleaning switches, but does not document a supported way to configure every in-app preference externally. The installer preserves defaults/existing preferences instead of editing undocumented registry or configuration values.
+## 2. Configure and enable daily cleaning
 
-After installation, open CCleaner from the desktop shortcut and review Options and Custom Clean before choosing a cleaning operation. The installer does not run /AUTO.
+Run this from the repository root in an interactive PowerShell window:
 
-## Logging
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ccleaner\Enable-CCleanerAutomation.ps1
 
-    %TEMP%\Flash-CCleaner-Installer.log
+The setup script opens CCleaner so you can set and save its Custom Clean checkboxes. It then requires you to type ENABLE before registering the daily task. Default schedule: **03:00 local Windows time**. Change it with -Time, for example -Time 04:30.
 
-A failed or invalid Authenticode signature check aborts installation. Review the log and Windows Security's certificate status before retrying.
+### Conservative Custom Clean profile
+
+The vendor-supported /AUTO switch uses selections already saved in Custom Clean. Recommended profile:
+
+- Enable Windows Temporary Files, retaining CCleaner's default 48-hour age rule.
+- Enable Windows thumbnail cache.
+- Browser cache is optional; enable only if you accept rebuilding cached web content.
+- Leave cookies, saved passwords, autofill, browsing history, download history, Downloads, Recycle Bin, recent documents, memory dumps, and Windows logs disabled.
+- Leave Registry Cleaner, startup execution, and secure deletion disabled.
+
+Review the exact checkboxes shown by your installed CCleaner version before enabling the task. The script does not claim to change those checkboxes automatically.
+
+## What is and is not automated
+
+- CCleaner runs silently every day at 03:00 using its saved Custom Clean selections.
+- The task runs as the current Windows user with limited privileges, only while that user is logged in.
+- If the PC is off at 03:00, Task Scheduler is configured to start the missed task when possible after the PC becomes available; it does not wake the PC.
+- Overlapping runs are ignored. A 30-minute execution limit is applied.
+- The runner logs activity to %LOCALAPPDATA%\Flash\CCleanerAutomation\clean.log.
+- Registry cleaning is not invoked by /AUTO; CCleaner documents no command-line switch for it.
+- This automation does not enable paid-only CCleaner scheduling or silently modify all privacy, telemetry, update, browser, or application preferences.
+
+Official CCleaner documentation confirms /AUTO runs silently with saved Custom Clean selections, exits afterward, and does not run Registry Cleaner. It also says exported INI files are for reference and changing them does not alter cleaning rules:
+https://support.ccleaner.com/articles/en_US/Master_Article/command-line-parameters-for-ccleaner-for-windows
+
+## Disable daily cleaning
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ccleaner\Enable-CCleanerAutomation.ps1 -Disable
+
+This removes the scheduled task. It does not uninstall CCleaner or delete its logs.
+
+## Logs
+
+- Installer: %TEMP%\Flash-CCleaner-Installer.log
+- Automatic cleaning: %LOCALAPPDATA%\Flash\CCleanerAutomation\clean.log
