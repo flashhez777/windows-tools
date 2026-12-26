@@ -88,11 +88,14 @@ function InstallNode {
     $script:NodeStable = InstallNodeBuild $lts.version 'LTS' 'https://nodejs.org/dist' $arch
     $script:NodeDev = InstallNodeBuild $nightly.version 'Nightly' 'https://nodejs.org/download/nightly' $arch
 }
-function InstallFFmpeg([string]$Channel,[string]$Name,[bool]$Zip) {
+function InstallFFmpeg([string]$Channel,[string]$Name,[bool]$Zip,[string]$VersionUrl) {
     $base = 'https://www.gyan.dev/ffmpeg/builds'
     $url = "$base/$Name"
     $archive = Join-Path $Cache $Name
-    $dest = Join-Path (Join-Path $Root 'FFmpeg') $Channel
+    $version = (RemoteText $VersionUrl).Trim()
+    if (-not $version) { throw "Could not resolve FFmpeg $Channel version from $VersionUrl" }
+    $version = $version -replace '[^a-zA-Z0-9._-]','_'
+    $dest = Join-Path (Join-Path (Join-Path $Root 'FFmpeg') $Channel) $version
     VerifyDownload $url "$url.sha256" $archive
     if (-not (Test-Path (Join-Path $dest 'ffmpeg.exe'))) {
         $stage = Join-Path $Cache ([guid]::NewGuid().ToString('N'))
@@ -116,7 +119,7 @@ function InstallFFmpeg([string]$Channel,[string]$Name,[bool]$Zip) {
     if (-not (Test-Path $ff)) { throw "FFmpeg binary missing: $ff" }
     $v = (& $ff -version 2>&1 | Select-Object -First 1 | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or -not $v) { throw "FFmpeg verification failed: $ff" }
-    Log "FFmpeg $Channel verified: $v"
+    Log "FFmpeg $Channel ($version) verified: $v"
     AddPath $dest
     return $dest
 }
@@ -181,8 +184,8 @@ function UpdateUserPath {
 try {
     Log 'Starting Flash DevTools setup: stable + development.'
     InstallNode
-    $script:FFmpegStable = InstallFFmpeg 'Release' 'ffmpeg-release-essentials.zip' $true
-    $script:FFmpegDev = InstallFFmpeg 'Git-Master' 'ffmpeg-git-essentials.7z' $false
+    $script:FFmpegStable = InstallFFmpeg 'Release' 'ffmpeg-release-essentials.zip' $true 'https://www.gyan.dev/ffmpeg/builds/release-version'
+    $script:FFmpegDev = InstallFFmpeg 'Git-Master' 'ffmpeg-git-essentials.7z' $false 'https://www.gyan.dev/ffmpeg/builds/git-version'
     InstallPython
 
     WriteShim 'node-dev.cmd' @('@echo off',('"' + $script:NodeDev + '\node.exe" %*'))
