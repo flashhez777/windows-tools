@@ -24,25 +24,8 @@ if errorlevel 1 (
     exit /b 5
 )
 
-if /i "%~1"=="/rollback" (
-    if "%~2"=="" (
-        echo Usage: %~nx0 /rollback "FULL_BACKUP_FOLDER"
-        pause
-        exit /b 2
-    )
-    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%ENGINE%" -Mode Rollback -BackupPath "%~2"
-    set "RC=%ERRORLEVEL%"
-    pause
-    exit /b %RC%
-)
-
-if /i "%~1"=="/audit" (
-    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%ENGINE%" -Mode Audit
-    set "RC=%ERRORLEVEL%"
-    pause
-    exit /b %RC%
-)
-
+if /i "%~1"=="/rollback" goto rollback
+if /i "%~1"=="/audit" goto audit
 if not "%~1"=="" (
     echo [ERROR] Unknown argument: %~1
     echo Usage: %~nx0 [/audit]
@@ -50,7 +33,26 @@ if not "%~1"=="" (
     pause
     exit /b 2
 )
+goto apply
 
+:rollback
+if "%~2"=="" (
+    echo Usage: %~nx0 /rollback "FULL_BACKUP_FOLDER"
+    pause
+    exit /b 2
+)
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%ENGINE%" -Mode Rollback -BackupPath "%~2"
+set "RC=%ERRORLEVEL%"
+pause
+exit /b %RC%
+
+:audit
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%ENGINE%" -Mode Audit
+set "RC=%ERRORLEVEL%"
+pause
+exit /b %RC%
+
+:apply
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%ENGINE%" -Mode Apply
 set "RC=%ERRORLEVEL%"
 pause
