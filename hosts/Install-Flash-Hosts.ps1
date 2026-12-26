@@ -65,7 +65,7 @@ function InitializeSourceConfig{
   if(-not $downloadedConfig.sources -or @($downloadedConfig.sources).Count -lt 1){throw 'Downloaded/local source config contains no sources.'}
   $merged=[Collections.Generic.List[object]]::new()
   $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-  foreach($source in @($downloadedConfig.sources)+@($script:DefaultConfig.sources)){
+  foreach($source in (@($downloadedConfig.sources)+@($script:DefaultConfig.sources))){
    if(-not $source.name -or -not $source.url -or $source.url -notmatch '^https://'){throw 'A source entry is missing a name or valid HTTPS URL.'}
    $minimum=0;if(-not [int]::TryParse([string]$source.minimumDomains,[ref]$minimum) -or $minimum -lt 1){throw "Invalid minimumDomains for source '$($source.name)'."}
    if($seen.Add([string]$source.url)){
