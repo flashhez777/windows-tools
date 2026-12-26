@@ -1,43 +1,60 @@
 # Flash Hosts – Maximum Privacy & Telemetry Blocking
 
-Flash Hosts builds and installs a Windows HOSTS file from maintained third-party domain blocklists. The **maximum** profile combines HaGeZi Multi Ultimate, HaGeZi TIF threat intelligence, StevenBlack Unified Hosts, and WindowsSpyBlocker telemetry domains.
+Flash Hosts builds and installs a Windows HOSTS file from maintained third-party blocklists.
+
+## Quick install — no repository download
+
+Download just these two files into the same folder:
+
+- [Install-Flash-Hosts.bat](Install-Flash-Hosts.bat)
+- [Install-Flash-Hosts.ps1](Install-Flash-Hosts.ps1)
+
+Run \`Install-Flash-Hosts.bat\` as administrator. The BAT can also fetch only the PowerShell engine from the official raw GitHub file URL when it is missing. **Do not download or clone the full repository.**
+
+The PowerShell engine includes a built-in default source configuration. It no longer requires a sibling \`config/sources.json\`, so running the single PS1 file from Downloads works. The repository also keeps \`config/sources.json\` as the editable source manifest; when present beside the script it takes precedence over embedded defaults.
 
 ## Files
-- `Install-Flash-Hosts.bat` — elevated installer.
-- `Install-Flash-Hosts.ps1` — PowerShell engine.
-- `Update-Flash-Hosts.bat` — manual refresh.
-- `Restore-Original-Hosts.bat` — restore newest backup and remove scheduled updates.
-- `config/sources.json` — source URLs and validation thresholds.
 
-## Install
-1. Download the complete `hosts` directory, preserving folder structure.
-2. Run `Install-Flash-Hosts.bat` as administrator.
-3. Review `%ProgramData%\Flash\Hosts\Flash-Hosts.log`.
+- \`Install-Flash-Hosts.bat\` — small bootstrap launcher; fetches only the engine if missing and requests elevation.
+- \`Install-Flash-Hosts.ps1\` — self-contained install/update/restore engine.
+- \`Update-Flash-Hosts.bat\` — manual refresh.
+- \`Restore-Original-Hosts.bat\` — restore newest backup and remove scheduled updates.
+- \`config/sources.json\` — editable source manifest (optional at runtime).
 
-The installer creates a timestamped backup in `%ProgramData%\Flash\Hosts\Backups`, preserves pre-existing non-managed HOSTS lines, replaces only its marked section on subsequent updates, flushes DNS, and verifies the result. A required-source failure or unexpectedly small merged list stops the write. Optional-source failures are logged.
+## Sources
 
-## Automatic updates
-Installation registers **Flash Hosts - Weekly Update**, running Sundays at 04:15 as SYSTEM. Updates validate and rebuild the lists before replacement. The task does not change DNS providers, browser settings, firewall rules, proxy settings, or Windows services.
+The default profile uses:
+- HaGeZi Ultimate (required)
+- StevenBlack Unified (required)
+- HaGeZi Threat Intelligence Feeds (optional)
+- WindowsSpyBlocker Spy (optional)
+
+Each feed is fetched directly from its upstream raw HTTPS URL. The installer does not clone or download any source repository. It validates response size and parsed domain counts, deduplicates entries, and aborts before changing HOSTS if required feeds fail or the combined result is below the safety threshold.
+
+## What installation changes
+
+- Backs up the original HOSTS file once and retains that baseline.
+- Preserves non-managed existing HOSTS lines.
+- Replaces only the Flash-managed block on updates.
+- Flushes the DNS client cache and verifies the installed block count.
+- Registers a weekly update task (Sunday 04:15, SYSTEM) on initial installation.
+
+The scheduled task stores its own engine and resolved source manifest under \`%ProgramData%\Flash\Hosts\Engine\`; it does not depend on the original Downloads folder or repository checkout.
 
 ## Restore
-Run `Restore-Original-Hosts.bat` as administrator. It restores the newest timestamped backup and removes the scheduled task. Backups are retained.
 
-## Maximum profile: scope and trade-offs
-Blocks known advertising, tracking, analytics, telemetry, fingerprinting-related, malware, phishing, scam, and unwanted domains. HOSTS filtering cannot eliminate all telemetry or fingerprinting: first-party and same-domain tracking, IP-literal connections, encrypted DNS that bypasses the Windows resolver, and non-domain techniques can evade it. HaGeZi explicitly warns that its legacy HOSTS format is incomplete by design: it must enumerate subdomains individually and cannot reliably cover generic, dynamic, or newly created subdomains. The full modern DNS/adblock formats provide broader coverage but cannot be installed directly as a standard Windows HOSTS file. The TIF feed can also make the generated file substantially larger.
+Run \`Restore-Original-Hosts.bat\` as administrator. It restores the newest original baseline and removes the weekly update task. Backups are retained.
 
-Aggressive lists can break Windows, Microsoft Store, Xbox, games, browser sign-in, updates, and third-party application features. If something breaks, restore the original HOSTS file before troubleshooting. The updater does not automatically whitelist domains or modify DNS-over-HTTPS.
+## Important behavior
 
-## Data handling and source trust
-Lists are downloaded over HTTPS at runtime. The updater validates HTTP responses, parses syntactically valid hostnames, rejects malformed/undersized sources, deduplicates entries, and logs per-source counts. It does not pin upstream commits or independently review each domain; upstream maintainers control list contents.
+This is an aggressive HOSTS profile. It can break Microsoft services, Store/Xbox, games, sign-in, updates, and application functionality. If something stops working, restore the original HOSTS file. HOSTS filtering cannot block first-party or same-domain telemetry and can be bypassed by applications using their own encrypted DNS/resolvers.
 
-Sources:
-- https://github.com/hagezi/dns-blocklists
-- https://github.com/StevenBlack/hosts
-- https://github.com/crazy-max/WindowsSpyBlocker
+## Logs
 
-## Requirements and limits
-- Windows 10/11, Windows PowerShell 5.1, administrator rights.
-- Standard HOSTS file at `%SystemRoot%\System32\drivers\etc\hosts`.
-- Uses 0.0.0.0 sinkhole entries; preserves existing non-managed lines.
-- Does not configure DNS, install a service, install browser extensions, or protect other devices on the network.
-- Publishing this code is not proof of runtime testing on the target PC. Test in a recoverable environment first.
+\`%ProgramData%\Flash\Hosts\Flash-Hosts.log\`
+
+## Sources and licenses
+
+- [HaGeZi DNS blocklists](https://github.com/hagezi/dns-blocklists)
+- [StevenBlack hosts](https://github.com/StevenBlack/hosts)
+- [WindowsSpyBlocker](https://github.com/crazy-max/WindowsSpyBlocker)
