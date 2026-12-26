@@ -19,12 +19,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate installer and source-test PowerShell syntax
+      - name: Validate PowerShell syntax
         shell: pwsh
         run: |
           $files = @(
             'witcher3/FlashUHD-RenderFix/Install-FlashUHD-RenderFix.ps1',
-            'witcher3/FlashUHD-RenderFix/tests/Test-Source.ps1'
+            'witcher3/FlashUHD-RenderFix/tests/Test-Source.ps1',
+            'witcher3/FlashUHD-RenderFix/Install-UHD-BlackScreen-Test.ps1',
+            'witcher3/FlashUHD-RenderFix/tests/Test-UHD-Launcher.ps1'
           )
           foreach ($file in $files) {
             $path = Join-Path $PWD $file
@@ -33,10 +35,11 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
             if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
           }
-      - name: Validate diagnostic source coverage
+      - name: Validate source and launcher tests
         shell: pwsh
         run: |
           & (Join-Path $PWD 'witcher3/FlashUHD-RenderFix/tests/Test-Source.ps1')
+          & (Join-Path $PWD 'witcher3/FlashUHD-RenderFix/tests/Test-UHD-Launcher.ps1')
       - name: Build Debug and Release
         shell: pwsh
         run: |
