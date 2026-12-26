@@ -279,12 +279,10 @@ $alreadyCorrectSettings = 0
 $retryCount = 0
 
 # Subgroups first: a subgroup HIDE bit contributes to every child setting's effective visibility.
-foreach ($target in $targets) {
+foreach ($target in (@($subgroups) + @($settings))) {
     $isSubgroup = ($target.Kind -eq 'Subgroup')
     $lastDiagnostic = ''
     $initialApi = [uint32]0
-    $initialRegistry = Get-RegistryAttributeState -SubKeyPath $target.Path
-
     try {
         if ($isSubgroup) {
             $initialApi = [uint32][FlashPowerNative]::ReadSubgroup([guid]$target.SubGroupGuid)
