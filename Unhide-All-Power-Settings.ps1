@@ -26,7 +26,7 @@ function Write-Log {
 function Format-NativeError {
     param([uint32]$Code)
     try {
-        $message = (New-Object System.ComponentModel.Win32Exception([int]$Code)).Message
+        $message = ([System.ComponentModel.Win32Exception]::new([int]$Code)).Message
     }
     catch {
         $message = 'No system message available.'
@@ -35,7 +35,7 @@ function Format-NativeError {
 }
 
 function Get-ApiAttributes {
-    param([guid]$SubGroupGuid, [Nullable[guid]]$SettingGuid)
+    param([guid]$SubGroupGuid, [object]$SettingGuid)
     if ($null -eq $SettingGuid) {
         return [FlashPowerNative]::PowerReadSettingAttributes([ref]$SubGroupGuid, [IntPtr]::Zero)
     }
@@ -46,12 +46,12 @@ function Get-ApiAttributes {
 function Set-ApiAttributesVisible {
     param(
         [guid]$SubGroupGuid,
-        [Nullable[guid]]$SettingGuid,
+        [object]$SettingGuid,
         [string]$RegistryPath
     )
 
     [uint32]$current = Get-ApiAttributes -SubGroupGuid $SubGroupGuid -SettingGuid $SettingGuid
-    [uint32]$desired = $current -band 0xFFFFFFFE
+    [uint32]$desired = [uint32]($current -band [uint32]0xFFFFFFFE)
 
     if (($current -band $hideFlag) -eq 0) {
         return [pscustomobject]@{ Success = $true; Changed = $false; Error = '' }
