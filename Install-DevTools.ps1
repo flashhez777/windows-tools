@@ -17,7 +17,66 @@ function Log([string]$Message,[string]$Level='INFO') {
     Add-Content -LiteralPath $LogPath -Value $line -Encoding UTF8
 }
 function RemoteText([string]$Url) {
-    return [string](Invoke-WebRequest -Uri $Url -UseBasicParsing -Headers @{ 'User-Agent'='Flash-DevTools-Installer/2.0' }).Content
+    $headers = @{ 'User-Agent'='Flash-DevTools-Installer/2.1' }
+    $lastError = $null
+    Log "Requesting metadata: $Url"
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -Headers $headers -TimeoutSec 60
+            if ($null -eq $response -or $null -eq $response.Content) { throw 'The server returned an empty response.' }
+            return [string]$response.Content
+        } catch {
+            $lastError = $_.Exception.Message
+            Log "Metadata request attempt $attempt/3 failed for $Url : $lastError" 'WARNING'
+            if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
+        }
+    }
+
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curl) {
+        $temp = Join-Path $Cache ([guid]::NewGuid().ToString('N') + '.response')
+        try {
+            Log "Retrying metadata request with curl.exe: $Url" 'WARNING'
+            & $curl.Source --fail --location --silent --show-error --retry 2 --retry-delay 2 --connect-timeout 20 --max-time 120 --user-agent 'Flash-DevTools-Installer/2.1' --output $temp $Url 2>&1 | ForEach-Object { Log ([string]$_) 'WARNING' }
+            $curlExit = $LASTEXITCODE
+            if ($curlExit -eq 0 -and (Test-Path -LiteralPath $temp -PathType Leaf)) {
+                return [IO.File]::ReadAllText($temp)
+            }
+            Log "curl.exe metadata request failed with exit code $curlExit for $Url" 'WARNING'
+        } finally {
+            Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    throw "Unable to retrieve metadata URL '$Url'. Invoke-WebRequest error: $lastError. Check DNS, proxy, firewall, TLS inspection, and internet access."
+}
+function DownloadRemoteFile([string]$Url,[string]$Destination) {
+    $headers = @{ 'User-Agent'='Flash-DevTools-Installer/2.1' }
+    $lastError = $null
+    Log "Downloading: $Url"
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -Headers $headers -TimeoutSec 900
+            if (Test-Path -LiteralPath $Destination -PathType Leaf) { return }
+            throw 'Download completed without creating the destination file.'
+        } catch {
+            $lastError = $_.Exception.Message
+            Log "Download attempt $attempt/3 failed for $Url : $lastError" 'WARNING'
+            Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+            if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
+        }
+    }
+
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curl) {
+        Log "Retrying file download with curl.exe: $Url" 'WARNING'
+        & $curl.Source --fail --location --silent --show-error --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 1800 --user-agent 'Flash-DevTools-Installer/2.1' --output $Destination $Url 2>&1 | ForEach-Object { Log ([string]$_) 'WARNING' }
+        $curlExit = $LASTEXITCODE
+        if ($curlExit -eq 0 -and (Test-Path -LiteralPath $Destination -PathType Leaf)) { return }
+        Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+        throw "curl.exe could not download '$Url' (exit $curlExit). Invoke-WebRequest error: $lastError"
+    }
+    throw "Unable to download '$Url'. Invoke-WebRequest error: $lastError. curl.exe is not available as a fallback."
 }
 function VerifyDownload([string]$Url,[string]$HashUrl,[string]$File) {
     $text = RemoteText $HashUrl
@@ -34,8 +93,7 @@ function VerifyDownload([string]$Url,[string]$HashUrl,[string]$File) {
         return
     }
     Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue
-    Log "Downloading $Url"
-    Invoke-WebRequest -Uri $Url -OutFile $File -UseBasicParsing -Headers @{ 'User-Agent'='Flash-DevTools-Installer/2.0' }
+    DownloadRemoteFile $Url $File
     $actual = (Get-FileHash $File -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $expected) {
         Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue
@@ -76,7 +134,7 @@ function InstallNodeBuild([string]$Version,[string]$Channel,[string]$Base,[strin
     return $dest
 }
 function InstallNode {
-    Log 'Resolving official Node.js LTS and nightly releases.'
+    Log 'STEP 1/3: Resolving official Node.js LTS and development releases.'
     if (-not [Environment]::Is64BitOperatingSystem) { throw '64-bit Windows is required.' }
     $arch = if ($env:PROCESSOR_ARCHITECTURE -match 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -match 'ARM64') { 'arm64' } else { 'x64' }
     $releases = ConvertFrom-Json (RemoteText 'https://nodejs.org/dist/index.json')
@@ -129,7 +187,7 @@ function InstallFFmpeg([string]$Channel,[string]$Name,[bool]$Zip,[string]$Versio
     return $dest
 }
 function InstallPython {
-    Log 'Installing/updating Python stable and pre-release runtimes.'
+    Log 'STEP 3/3: Installing/updating Python stable and pre-release runtimes.'
     $manager = Get-Command pymanager.exe -ErrorAction SilentlyContinue
     if (-not $manager) {
         $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
@@ -187,8 +245,9 @@ function UpdateUserPath {
 }
 
 try {
-    Log 'Starting Flash DevTools setup: stable + development.'
+    Log 'Starting Flash DevTools setup: stable + development. Network requests retry three times and fall back to curl.exe.'
     InstallNode
+    Log 'STEP 2/3: Installing FFmpeg release and Git builds.'
     $script:FFmpegStable = InstallFFmpeg 'Release' 'ffmpeg-release-essentials.zip' $true 'https://www.gyan.dev/ffmpeg/builds/release-version'
     $script:FFmpegDev = InstallFFmpeg 'Git-Master' 'ffmpeg-git-essentials.7z' $false 'https://www.gyan.dev/ffmpeg/builds/git-version'
     InstallPython
