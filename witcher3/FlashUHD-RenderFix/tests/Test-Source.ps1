@@ -47,6 +47,39 @@ if ($installer -notmatch '\$GamePath\s*=\s*Resolve-Witcher3GameRoot\s+\$GamePath
 }
 Write-Host 'PASS: installer accepts a quoted witcher3.exe path and resolves the game root.'
 
+# Regression guard for the first installer download: curl.exe --output cannot
+# create missing parent directories, so the destination folder must exist first.
+if ($installer -notmatch 'Ensure-DownloadDirectory\s+\$Destination') {
+    throw 'Download-File must create its destination directory before invoking curl.exe.'
+}
+$downloadHelperAst = $ast = $null
+$parseTokens = $null
+$parseErrors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path $root 'Install-FlashUHD-RenderFix.ps1'),
+    [ref]$parseTokens,
+    [ref]$parseErrors
+)
+if ($parseErrors.Count -gt 0) { throw 'Installer parser reported errors during download-directory tests.' }
+$downloadHelperAst = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Ensure-DownloadDirectory' }, $true)
+if (-not $downloadHelperAst) { throw 'Could not extract Ensure-DownloadDirectory for runtime tests.' }
+. ([scriptblock]::Create($downloadHelperAst.Extent.Text))
+$tempDownloads = Join-Path ([IO.Path]::GetTempPath()) ('FlashUHD-DownloadPathTest-' + [guid]::NewGuid().ToString('N'))
+try {
+    $bootstrapperDestination = Join-Path $tempDownloads 'nested\vs_buildtools.exe'
+    Ensure-DownloadDirectory $bootstrapperDestination
+    $expectedParent = Split-Path -Parent $bootstrapperDestination
+    if (-not (Test-Path -LiteralPath $expectedParent -PathType Container)) {
+        throw 'Download helper did not create the parent directory required by curl.exe.'
+    }
+}
+finally {
+    if (Test-Path -LiteralPath $tempDownloads) {
+        Remove-Item -LiteralPath $tempDownloads -Recurse -Force
+    }
+}
+Write-Host 'PASS: download helper creates missing parent directories before curl output.'
+
 # Execute the actual path-normalization functions against isolated fake installs.
 $parseTokens = $null
 $parseErrors = $null
