@@ -1,38 +1,61 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Windows 10 LTSC 2021 - Safe Performance Tuning
+title Windows 10 LTSC 2021 - Windows Defaults Compatible Tuning
 
 rem ============================================================================
-rem SAFE PERFORMANCE PROFILE
+rem WINDOWS-DEFAULTS-COMPATIBLE PERFORMANCE PROFILE
 rem Target: Windows 10 Enterprise LTSC 2021 / build 19044
 rem
-rem Creates a COPY of the active power plan and adjusts selected AC processor
-rem settings on that copy. The original plan is preserved and never modified.
-rem Does not disable services, Defender, Firewall, Windows Update, or alter the
-rem registry, startup applications, pagefile, networking, sleep, or user files.
+rem Design:
+rem   - No automatic UAC/elevation loop. Start once with "Run as administrator".
+rem   - Duplicate the active plan; never overwrite the original.
+rem   - Preserve Windows-managed processor boost, EPP, cooling and parking policy.
+rem   - Set only AC processor minimum/maximum to conservative Windows-compatible
+rem     values (5% / 100%). Unsupported controls are not touched.
+rem   - No service, Defender, Firewall, Update, registry, startup, pagefile,
+rem     networking, sleep, hibernation, or user-file changes.
 rem
 rem Usage:
-rem   Safe-Windows10-LTSC-Tune.bat
+rem   Right-click this BAT -> Run as administrator
 rem   Safe-Windows10-LTSC-Tune.bat /rollback "BACKUP_FOLDER"
 rem
 rem Backup folder: %USERPROFILE%\Documents\Windows-Safe-Tune-Backups
 rem ============================================================================
 
-set "SCRIPT=%~f0"
-set "BACKUP_ROOT=%USERPROFILE%\Documents\Windows-Safe-Tune-Backups"
+if /i "%~1"=="/rollback" goto check_admin_rollback
+goto check_admin_apply
 
-net session >nul 2>&1
+:check_admin_apply
+fltmc >nul 2>&1
 if errorlevel 1 (
-    echo [INFO] Requesting administrator privileges...
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%SCRIPT%' -ArgumentList '%*' -Verb RunAs"
-    exit /b
+    echo.
+    echo [ADMIN REQUIRED] Windows protects power-plan changes.
+    echo No elevation request was launched and no changes were made.
+    echo.
+    echo Right-click this file and select "Run as administrator".
+    echo.
+    pause
+    exit /b 5
 )
+goto apply
 
-if /i "%~1"=="/rollback" goto rollback
+:check_admin_rollback
+fltmc >nul 2>&1
+if errorlevel 1 (
+    echo.
+    echo [ADMIN REQUIRED] Activating a power plan requires elevation.
+    echo No changes were made.
+    echo Right-click this file and select "Run as administrator".
+    echo.
+    pause
+    exit /b 5
+)
+goto rollback
 
+:apply
 echo.
 echo ============================================================
-echo  Windows 10 LTSC 2021 - Conservative Performance Tuning
+echo  Windows 10 LTSC 2021 - Defaults-Compatible Tuning
 echo ============================================================
 echo.
 
@@ -48,7 +71,6 @@ if not "%BUILD%"=="19044" (
     pause
     exit /b 2
 )
-
 if /i not "%EDITION%"=="EnterpriseS" if /i not "%EDITION%"=="IoTEnterpriseS" (
     echo [ERROR] Expected Enterprise LTSC 2021 or IoT Enterprise LTSC 2021.
     echo Detected EditionID: %EDITION%
@@ -66,21 +88,22 @@ if not defined OLDGUID (
 )
 
 for /f %%T in ('powershell.exe -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "STAMP=%%T"
+set "BACKUP_ROOT=%USERPROFILE%\Documents\Windows-Safe-Tune-Backups"
 set "BACKUP=%BACKUP_ROOT%\%STAMP%"
 mkdir "%BACKUP%" >nul 2>&1
 if not exist "%BACKUP%\" (
     echo [ERROR] Could not create backup directory:
     echo "%BACKUP%"
     pause
-    exit /b 5
+    exit /b 6
 )
 
 > "%BACKUP%\original-guid.txt" echo %OLDGUID%
 powercfg /export "%BACKUP%\original.pow" %OLDGUID% >nul 2>&1
 if errorlevel 1 (
-    echo [ERROR] Could not export the original power plan. No changes made.
+    echo [ERROR] Could not export the original plan. No changes made.
     pause
-    exit /b 6
+    exit /b 7
 )
 powercfg /getactivescheme >"%BACKUP%\active-plan-before.txt" 2>&1
 powercfg /qh %OLDGUID% >"%BACKUP%\power-settings-before.txt" 2>&1
@@ -89,73 +112,69 @@ powercfg /qh %OLDGUID% >"%BACKUP%\power-settings-before.txt" 2>&1
     echo Build=%BUILD%
 ) >"%BACKUP%\system-version.txt"
 
-echo [INFO] Duplicating the current power plan...
+echo [INFO] Duplicating the active Windows power plan...
 set "NEWGUID="
 for /f "tokens=4" %%G in ('powercfg /duplicatescheme %OLDGUID% 2^>nul') do set "NEWGUID=%%G"
 if not defined NEWGUID (
-    echo [ERROR] Could not duplicate the active plan. Original plan remains active.
+    echo [ERROR] Could not duplicate the active plan. Original remains active.
     echo Backup: "%BACKUP%"
     pause
-    exit /b 7
+    exit /b 8
 )
 
-powercfg /changename %NEWGUID% "Safe Performance - Windows LTSC" "Conservative AC processor tuning; original plan preserved." >nul 2>&1
+powercfg /changename %NEWGUID% "Windows Defaults - Safe Performance" "Windows-managed processor behavior; conservative AC limits." >nul 2>&1
 
 set "SUB_PROCESSOR=54533251-82be-4824-96c1-47b60b740d00"
 set "MINIMUM=893dee8e-2bef-41e0-89c6-b55d0929964c"
 set "MAXIMUM=bc5038f7-23e0-4960-96da-33abaf5935ec"
-set "EPP=36687f9e-e3a5-4dbf-b1dc-15eb381c6863"
-set "COOLING=94d3a615-a899-4ac5-ae2b-e4d8f634367f"
-set "BOOST=be337238-0d82-4146-a960-4f3749d470c7"
 
 echo.
-echo [INFO] Configuring AC processor policy...
-call :setsetting "%SUB_PROCESSOR%" "%MINIMUM%" 5 "Minimum processor state (5 percent)"
-call :setsetting "%SUB_PROCESSOR%" "%MAXIMUM%" 100 "Maximum processor state (100 percent)"
-call :setsetting "%SUB_PROCESSOR%" "%EPP%" 20 "Energy performance preference (20)"
-call :setsetting "%SUB_PROCESSOR%" "%COOLING%" 1 "Active cooling policy"
-call :setsetting "%SUB_PROCESSOR%" "%BOOST%" 2 "Efficient processor boost policy"
+echo [INFO] Applying only conservative AC processor limits...
+call :setsetting "%MINIMUM%" 5 "AC minimum processor state (5 percent)"
+call :setsetting "%MAXIMUM%" 100 "AC maximum processor state (100 percent)"
 
 echo.
-echo [INFO] Activating the tuned plan...
+echo [INFO] Leaving Windows-managed policies unchanged:
+echo  - Processor boost mode and energy preference
+echo  - Core parking and scheduler policy
+echo  - Active/passive cooling policy
+echo  - All DC/battery values and all other power settings
+echo.
+
 powercfg /setactive %NEWGUID%
 if errorlevel 1 (
-    echo [ERROR] Could not activate the tuned plan.
+    echo [ERROR] Could not activate the copied plan.
     echo Restoring the original plan as active...
     powercfg /setactive %OLDGUID% >nul 2>&1
-    echo The original plan was not modified or deleted.
+    echo Original plan was not modified or deleted.
     echo Backup: "%BACKUP%"
     pause
-    exit /b 8
+    exit /b 9
 )
 
 > "%BACKUP%\tuned-guid.txt" echo %NEWGUID%
 powercfg /getactivescheme >"%BACKUP%\active-plan-after.txt" 2>&1
 powercfg /qh %NEWGUID% >"%BACKUP%\power-settings-after.txt" 2>&1
 
-echo.
-echo [SUCCESS] Safe performance power plan applied.
+echo [SUCCESS] Defaults-compatible power plan activated.
 echo.
 echo Original plan GUID: %OLDGUID%
 echo Tuned plan GUID:    %NEWGUID%
 echo Backup directory:   "%BACKUP%"
 echo.
-echo Only the duplicated plan's AC processor settings were adjusted.
-echo Unsupported settings are skipped automatically.
-echo No reboot is required.
-echo.
-echo To revert, run:
+echo No reboot is required. The original plan remains available.
+echo To revert, run this file as administrator with:
 echo "%~nx0" /rollback "%BACKUP%"
 echo.
 pause
 exit /b 0
 
 :setsetting
-powercfg /setacvalueindex %NEWGUID% %~1 %~2 %~3 >nul 2>&1
+powercfg /setacvalueindex %NEWGUID% %SUB_PROCESSOR% %~1 %~2 >nul 2>&1
 if errorlevel 1 (
-    echo [SKIP] %~4 - not supported by this device or plan.
+    echo [SKIP] %~3 - not exposed by this device/plan.
 ) else (
-    echo [OK]   %~4
+    echo [OK]   %~3
 )
 exit /b 0
 
@@ -180,15 +199,15 @@ if not defined RESTOREGUID (
     pause
     exit /b 12
 )
-echo [INFO] Activating the preserved original power plan...
+echo [INFO] Reactivating the untouched original power plan...
 powercfg /setactive %RESTOREGUID%
 if errorlevel 1 (
     echo [ERROR] Could not activate the original plan.
-    echo The original plan was not deleted. Select it manually in Power Options.
+    echo Select it manually in Control Panel ^> Power Options.
     pause
     exit /b 13
 )
-echo [SUCCESS] Original power plan restored as the active plan.
+echo [SUCCESS] Original power plan restored as active.
 echo The tuning script did not modify or delete the original plan.
 pause
 exit /b 0
