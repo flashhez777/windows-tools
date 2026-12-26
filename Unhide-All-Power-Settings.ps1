@@ -76,6 +76,7 @@ try {
     $root = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($rootPath, $false)
     if ($null -eq $root) { throw "Cannot enumerate HKLM\$rootPath." }
 
+    $enumerationFailures = New-Object 'System.Collections.Generic.List[string]'
     foreach ($groupName in $root.GetSubKeyNames()) {
         $groupGuid = [guid]::Empty
         if (-not [guid]::TryParse($groupName, [ref]$groupGuid)) { continue }
@@ -87,7 +88,7 @@ try {
         try {
             $groupKey = $root.OpenSubKey($groupName, $false)
             if ($null -eq $groupKey) {
-                Write-Log "ENUMERATION WARNING: cannot read subgroup HKLM\$groupPath; subgroup itself will still be processed."
+                [void]$enumerationFailures.Add("HKLM\$groupPath")
                 continue
             }
             foreach ($settingName in $groupKey.GetSubKeyNames()) {
@@ -97,7 +98,7 @@ try {
             }
         }
         catch {
-            Write-Log "ENUMERATION WARNING: HKLM\$groupPath :: $($_.Exception.Message)"
+            [void]$enumerationFailures.Add("HKLM\$groupPath :: $($_.Exception.Message)")
         }
         finally {
             if ($null -ne $groupKey) { $groupKey.Dispose() }
@@ -113,6 +114,14 @@ catch {
 }
 finally {
     if ($null -ne $root) { $root.Dispose() }
+}
+
+if ($enumerationFailures.Count -gt 0) {
+    Write-Log 'FATAL: enumeration was incomplete; refusing to claim full coverage or modify a partial set.'
+    foreach ($item in $enumerationFailures) { Write-Log "ENUMERATION FAILURE: $item" }
+    Write-Log "Backup retained: $backupPath"
+    Write-Log "Log: $logPath"
+    exit 3
 }
 
 $targets = @($targets | Sort-Object -Unique)
