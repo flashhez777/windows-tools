@@ -11,7 +11,7 @@ Download just these two files into the same folder:
 
 Run \`Install-Flash-Hosts.bat\` as administrator. The BAT can also fetch only the PowerShell engine from the official raw GitHub file URL when it is missing. **Do not download or clone the full repository.**
 
-The PowerShell engine includes a built-in default source configuration. It no longer requires a sibling \`config/sources.json\`, so running the single PS1 file from Downloads works. The repository also keeps \`config/sources.json\` as the editable source manifest; when present beside the script it takes precedence over embedded defaults.
+If `config/sources.json` is not beside the PS1, the engine downloads only that one raw JSON manifest into a uniquely named `%TEMP%` directory, validates it, merges its feeds with embedded defaults (deduplicating by URL), then deletes the temporary directory. The resolved merged manifest is saved under `%ProgramData%` for scheduled updates. No full repository download is required.
 
 ## Files
 
