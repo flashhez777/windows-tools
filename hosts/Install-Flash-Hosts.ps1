@@ -43,12 +43,45 @@ function AddUpdateTask{
  $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Weekly Flash Hosts blocklist refresh.' -Force|Out-Null;Log 'Weekly update task registered: Sunday 04:15.'
 }
+function InitializeSourceConfig{
+ $remoteConfigUrl='https://raw.githubusercontent.com/flashhez777/windows-tools/main/hosts/config/sources.json'
+ $downloadedConfig=$null;$tempRoot=$null
+ try{
+  if(Test-Path -LiteralPath $ConfigPath -PathType Leaf){
+   try{$downloadedConfig=Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8|ConvertFrom-Json -ErrorAction Stop;Log "Loaded local source config: $ConfigPath"}catch{throw "Local source config is invalid JSON: $ConfigPath. $($_.Exception.Message)"}
+  }else{
+   $tempRoot=Join-Path ([IO.Path]::GetTempPath()) ('FlashHosts-Config-'+[guid]::NewGuid().ToString('N'))
+   New-Item -ItemType Directory -Path $tempRoot -Force|Out-Null
+   $tempConfig=Join-Path $tempRoot 'sources.json'
+   Log 'Local config/sources.json is missing; downloading the official source config to a temporary directory.' 'WARN'
+   try{
+    [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -Uri $remoteConfigUrl -OutFile $tempConfig -UseBasicParsing -TimeoutSec 45 -MaximumRedirection 5 -Headers @{'User-Agent'='FlashHosts/1.0'}
+    if(-not(Test-Path -LiteralPath $tempConfig -PathType Leaf) -or (Get-Item -LiteralPath $tempConfig).Length -lt 20){throw 'Downloaded source config is empty or missing.'}
+    $downloadedConfig=Get-Content -LiteralPath $tempConfig -Raw -Encoding UTF8|ConvertFrom-Json -ErrorAction Stop
+    Log 'Downloaded and parsed the official source config.'
+   }catch{throw "Unable to download or parse source config from $remoteConfigUrl. $($_.Exception.Message)"}
+  }
+  if(-not $downloadedConfig.sources -or @($downloadedConfig.sources).Count -lt 1){throw 'Downloaded/local source config contains no sources.'}
+  $merged=[Collections.Generic.List[object]]::new()
+  $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach($source in @($downloadedConfig.sources)+@($script:DefaultConfig.sources)){
+   if(-not $source.name -or -not $source.url -or $source.url -notmatch '^https://'){throw 'A source entry is missing a name or valid HTTPS URL.'}
+   $minimum=0;if(-not [int]::TryParse([string]$source.minimumDomains,[ref]$minimum) -or $minimum -lt 1){throw "Invalid minimumDomains for source '$($source.name)'."}
+   if($seen.Add([string]$source.url)){
+    $merged.Add([pscustomobject]@{name=[string]$source.name;url=[string]$source.url;minimumDomains=$minimum;required=($source.required -eq $true)})
+   }
+  }
+  if($merged.Count -lt 1){throw 'Source configuration merge produced no usable sources.'}
+  Log "Source configuration merged: $($merged.Count) unique feeds."
+  return [pscustomobject]@{sources=@($merged.ToArray())}
+ }finally{
+  if($tempRoot -and (Test-Path -LiteralPath $tempRoot)){Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue;Log 'Temporary source-config download cleaned up.'}
+ }
+}
 function InstallLists{
- if(-not(Test-Path $HostsPath)){throw "HOSTS file not found: $HostsPath"};if(Test-Path -LiteralPath $ConfigPath -PathType Leaf){
-  try{$cfg=Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8|ConvertFrom-Json -ErrorAction Stop}catch{throw "Source config exists but is invalid JSON: $ConfigPath. $($_.Exception.Message)"}
-  if(-not $cfg.sources -or @($cfg.sources).Count -lt 1){throw "Source config contains no sources: $ConfigPath"}
-  Log "Using source config: $ConfigPath"
- }else{$cfg=$script:DefaultConfig;Log 'Local config/sources.json not present; using embedded default source configuration.' 'WARN'}
+ if(-not(Test-Path $HostsPath)){throw "HOSTS file not found: $HostsPath"}
+ $cfg=InitializeSourceConfig
  $script:ActiveConfig=$cfg
  $all=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);$stats=[Collections.Generic.List[string]]::new()
  foreach($source in $cfg.sources){try{$ds=FetchDomains $source;foreach($d in $ds){[void]$all.Add($d)};$stats.Add("$($source.name)=$($ds.Count)")}catch{if($source.required -eq $true){throw};Log "Optional source skipped: $($source.name): $($_.Exception.Message)" 'WARN'}}
