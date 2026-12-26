@@ -11,6 +11,7 @@ Windows setup, development, power-management, and game-integration utilities mai
 | [Unhide all advanced power settings](#unhide-all-advanced-power-settings) | Uses the Windows power-management API to expose registered power settings. | `Unhide-All-Power-Settings.bat` |
 | [Restore default power schemes](#restore-default-power-schemes) | Exports existing schemes, then optionally runs Microsoft's default-scheme reset. | `Restore-Default-PowerSchemes.ps1` |
 | [CCleaner Free automation](#ccleaner-free-install-and-daily-cleaning) | Installs CCleaner and optionally schedules conservative daily cleaning. | `Install-CCleaner.bat` |
+| [Flash Hosts privacy/blocklist installer](#flash-hosts-privacy-and-telemetry-blocking) | Builds a managed Windows HOSTS blocklist with optional weekly refresh and original-file restore. | `hosts/Install-Flash-Hosts.bat` |
 | [Witcher 3 Steam registration files](#the-witcher-3-steam-reference-files) | Steam app registration and manifest reference files for AppID 292030. | `Witcher3-Steam-Complete-Registration.reg`, `appmanifest_292030.acf` |
 
 Other repository assets and helper scripts:
@@ -181,6 +182,15 @@ The `hosts/` directory contains Flash Hosts, an administrator-run Windows HOSTS 
 The installer registers a weekly Sunday 04:15 SYSTEM task after a successful initial install. It preserves pre-existing non-managed lines and the original backup across later updates. See [hosts/README.md](hosts/README.md) for limitations and recovery details.
 
 **Compatibility warning:** HaGeZi Ultimate is explicitly an aggressive list with a high risk of breakage; its maintainers document possible effects on Windows/Xbox functionality and Meta applications. HOSTS filtering cannot block all first-party tracking, same-domain telemetry, IP-literal connections or DNS traffic that bypasses the Windows resolver. HaGeZi warns that legacy HOSTS lists are incomplete by design because dynamic and generic subdomains cannot be represented reliably; modern DNS/adblock formats offer broader coverage but are not standard HOSTS syntax. The full TIF feed can also make the resulting file substantially larger. It does not configure DNS-over-HTTPS, firewall rules or browser settings. Source lists are downloaded over HTTPS at runtime and are not commit-pinned. [HaGeZi documentation](https://github.com/hagezi/dns-blocklists) · [StevenBlack documentation](https://github.com/StevenBlack/hosts).
+
+
+## Flash Hosts privacy and telemetry blocking
+
+The `hosts/` directory contains a self-contained Windows HOSTS installer. Download only `hosts/Install-Flash-Hosts.bat` and `hosts/Install-Flash-Hosts.ps1`; do not clone or download the full repository. The BAT bootstrap downloads only the PowerShell engine if it is missing. The engine includes embedded default source configuration, so it does not require a separate `config/sources.json` beside the downloaded script. The repository retains that JSON file as an optional editable manifest.
+
+Run `Install-Flash-Hosts.bat` as administrator. The installer validates upstream blocklists, backs up the original HOSTS file, preserves non-managed entries, writes and verifies its managed block, flushes DNS, and registers a weekly refresh task. The scheduled task stores its own script and resolved source manifest under `%ProgramData%\Flash\Hosts\Engine`, independent of the Downloads folder.
+
+Run `hosts/Restore-Original-Hosts.bat` to restore the saved original HOSTS file and remove the scheduled task. This aggressive profile can disrupt Microsoft services, Store/Xbox, games, sign-in, and updates; see [hosts/README.md](hosts/README.md) for source details, limitations, and recovery instructions.
 
 ## General safety and compatibility
 
