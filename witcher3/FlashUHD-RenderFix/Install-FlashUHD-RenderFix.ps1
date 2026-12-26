@@ -3,7 +3,7 @@ param([string]$GamePath,[switch]$SkipBuildToolsInstall,[switch]$Sign)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $Repo='flashhez777/windows-tools'
-$SourceCommit='8ed689eaf38fa9159362cfe04957728023c06f11'
+$SourceCommit='397b5f62ef689dadb46850b8782a630455d4d007'
 $RawRoot="https://raw.githubusercontent.com/$Repo/$SourceCommit/witcher3/FlashUHD-RenderFix"
 $WorkRoot=Join-Path $env:TEMP ("FlashUHD-RenderFix-"+[guid]::NewGuid().ToString('N'))
 $ProgramFilesX86=[Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
