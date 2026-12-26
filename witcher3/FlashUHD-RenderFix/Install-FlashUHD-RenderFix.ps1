@@ -46,7 +46,17 @@ function Find-VsWhere {
     @("$ProgramFilesX86\Microsoft Visual Studio\Installer\vswhere.exe","$env:ProgramFiles\Microsoft Visual Studio\Installer\vswhere.exe") |
         Where-Object { Test-Path $_ } | Select-Object -First 1
 }
+function Ensure-DownloadDirectory([string]$Destination) {
+    $parent=Split-Path -Parent $Destination
+    if([string]::IsNullOrWhiteSpace($parent)){throw "Download destination has no parent directory: $Destination"}
+    if(-not (Test-Path -LiteralPath $parent -PathType Container)) {
+        New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+}
 function Download-File([string]$Uri,[string]$Destination) {
+    # curl.exe --output cannot create missing parent directories. The Build Tools
+    # bootstrapper is the first download, so WorkRoot must be created here.
+    Ensure-DownloadDirectory $Destination
     $curl=Get-Command curl.exe -ErrorAction SilentlyContinue
     if($curl) {
         & $curl.Source --fail --location --retry 3 --retry-delay 2 --output $Destination $Uri
