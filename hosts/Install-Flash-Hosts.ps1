@@ -5,6 +5,13 @@ $ErrorActionPreference='Stop'
 $Version='1.0.0';$BaseDir=Join-Path $env:ProgramData 'Flash\Hosts';$BackupDir=Join-Path $BaseDir 'Backups';$LogPath=Join-Path $BaseDir 'Flash-Hosts.log'
 $HostsPath=Join-Path $env:SystemRoot 'System32\drivers\etc\hosts';$StartMarker='# >>> FLASH HOSTS MANAGED BLOCK START >>>';$EndMarker='# <<< FLASH HOSTS MANAGED BLOCK END <<<'
 $TaskName='Flash Hosts - Weekly Update';$ConfigPath=Join-Path $PSScriptRoot 'config\sources.json'
+$script:ActiveConfig=$null
+$script:DefaultConfig=[pscustomobject]@{sources=@(
+ [pscustomobject]@{name='HaGeZi Ultimate';url='https://raw.githubusercontent.com/hagezi/dns-blocklists/main/hosts/ultimate.txt';minimumDomains=10000;required=$true},
+ [pscustomobject]@{name='HaGeZi Threat Intelligence Feeds';url='https://raw.githubusercontent.com/hagezi/dns-blocklists/main/hosts/tif.txt';minimumDomains=100;required=$false},
+ [pscustomobject]@{name='StevenBlack Unified';url='https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts';minimumDomains=50000;required=$true},
+ [pscustomobject]@{name='WindowsSpyBlocker Spy';url='https://raw.githubusercontent.com/crazy-max/WindowsSpyBlocker/master/data/hosts/spy.txt';minimumDomains=50;required=$false}
+)}
 function Log([string]$m,[string]$level='INFO'){$line='{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),$level,$m;Write-Host $line;try{New-Item -ItemType Directory -Path $BaseDir -Force|Out-Null;Add-Content -LiteralPath $LogPath -Value $line -Encoding UTF8}catch{}}
 function Admin{$p=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent());if(-not $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Administrator rights are required.'}}
 function DomainFromLine([string]$line){
@@ -28,15 +35,22 @@ function FetchDomains($source){
 function CustomLines([string[]]$lines){$o=[Collections.Generic.List[string]]::new();$inside=$false;foreach($line in $lines){if($line -eq $StartMarker){$inside=$true;continue};if($line -eq $EndMarker){$inside=$false;continue};if(-not $inside){$o.Add($line)}};return ,$o}
 function AddUpdateTask{
  $engineDir=Join-Path $BaseDir 'Engine';$engineConfig=Join-Path $engineDir 'config';New-Item -ItemType Directory -Path $engineConfig -Force|Out-Null
- $script=Join-Path $engineDir 'Install-Flash-Hosts.ps1';Copy-Item (Join-Path $PSScriptRoot 'Install-Flash-Hosts.ps1') $script -Force;Copy-Item $ConfigPath (Join-Path $engineConfig 'sources.json') -Force
+ $script=Join-Path $engineDir 'Install-Flash-Hosts.ps1';Copy-Item -LiteralPath $PSCommandPath -Destination $script -Force
+ if(-not $script:ActiveConfig){throw 'Internal error: source configuration was not initialized before registering updates.'}
+ $script:ActiveConfig | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $engineConfig 'sources.json') -Encoding UTF8
  $action=New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$script+'" -Mode Update -NoSchedule')
  $trigger=New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '4:15AM';$principal=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
  $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Weekly Flash Hosts blocklist refresh.' -Force|Out-Null;Log 'Weekly update task registered: Sunday 04:15.'
 }
 function InstallLists{
- if(-not(Test-Path $HostsPath)){throw "HOSTS file not found: $HostsPath"};if(-not(Test-Path $ConfigPath)){throw "Missing source config: $ConfigPath"}
- $cfg=Get-Content $ConfigPath -Raw|ConvertFrom-Json;$all=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);$stats=[Collections.Generic.List[string]]::new()
+ if(-not(Test-Path $HostsPath)){throw "HOSTS file not found: $HostsPath"};if(Test-Path -LiteralPath $ConfigPath -PathType Leaf){
+  try{$cfg=Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8|ConvertFrom-Json -ErrorAction Stop}catch{throw "Source config exists but is invalid JSON: $ConfigPath. $($_.Exception.Message)"}
+  if(-not $cfg.sources -or @($cfg.sources).Count -lt 1){throw "Source config contains no sources: $ConfigPath"}
+  Log "Using source config: $ConfigPath"
+ }else{$cfg=$script:DefaultConfig;Log 'Local config/sources.json not present; using embedded default source configuration.' 'WARN'}
+ $script:ActiveConfig=$cfg
+ $all=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);$stats=[Collections.Generic.List[string]]::new()
  foreach($source in $cfg.sources){try{$ds=FetchDomains $source;foreach($d in $ds){[void]$all.Add($d)};$stats.Add("$($source.name)=$($ds.Count)")}catch{if($source.required -eq $true){throw};Log "Optional source skipped: $($source.name): $($_.Exception.Message)" 'WARN'}}
  if($all.Count -lt 50000){throw "Safety stop: only $($all.Count) domains merged."}
  $old=[IO.File]::ReadAllLines($HostsPath);$custom=CustomLines $old;$customSet=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -45,7 +59,7 @@ function InstallLists{
  if($blocked.Count -lt 50000){throw 'Safety stop: too few effective domains after preserving custom HOSTS mappings.'}
  New-Item -ItemType Directory -Path $BackupDir -Force|Out-Null
  $baseline=Get-ChildItem $BackupDir -Filter 'hosts-original-*.bak' -File -ErrorAction SilentlyContinue|Sort-Object LastWriteTime -Descending|Select-Object -First 1
- if(-not $baseline){$backup=Join-Path $BackupDir ('hosts-original-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.bak');Copy-Item $HostsPath $backup -Force;Log "Original HOSTS baseline saved: $backup"}else{Log "Original HOSTS baseline retained: $($baseline.FullName)"}
+ if(-not $baseline){$backup=Join-Path $BackupDir ('hosts-original-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.bak');Copy-Item $HostsPath $backup -Force;Log "Original HOSTS baseline saved: $backup"}else{$backup=$baseline.FullName;Log "Original HOSTS baseline retained: $($baseline.FullName)"}
  $lines=[Collections.Generic.List[string]]::new();foreach($line in $custom){$lines.Add($line)};if($lines.Count -gt 0 -and $lines[$lines.Count-1] -ne ''){$lines.Add('')}
  $lines.Add('# Flash Hosts generated section');$lines.Add("# Version: $Version");$lines.Add("# Updated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')");$lines.Add("# Sources: $($stats -join '; ')");$lines.Add("# Blocked domains: $($blocked.Count)");$lines.Add("# Existing custom mappings preserved on collision: $conflicts");$lines.Add($StartMarker)
  foreach($d in ($blocked|Sort-Object -Unique)){$lines.Add("0.0.0.0 $d")};$lines.Add($EndMarker)
@@ -62,4 +76,4 @@ function Restore{
  try{[IO.File]::Replace($tmp,$HostsPath,$null)}finally{if(Test-Path $tmp){Remove-Item $tmp -Force -ErrorAction SilentlyContinue}}
  Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue;Clear-DnsClientCache;Log "Restored from $($b.FullName); weekly task removed."
 }
-try{Admin;New-Item -ItemType Directory -Path $BaseDir -Force|Out-Null;Log "Flash Hosts v$Version starting; mode=$Mode";if($Mode -eq 'Restore'){Restore}else{InstallLists};Log 'Operation completed.';exit 0}catch{Log $_.Exception.Message 'ERROR';Write-Error $_;exit 1}
+try{Admin;New-Item -ItemType Directory -Path $BaseDir -Force|Out-Null;Log "Flash Hosts v$Version starting; mode=$Mode";if($Mode -eq 'Restore'){Restore}else{InstallLists};Log 'Operation completed.';exit 0}catch{Log $_.Exception.Message 'ERROR';exit 1}
