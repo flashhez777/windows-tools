@@ -8,19 +8,21 @@ From the repository root, run:
 
     Install-CCleaner.bat
 
+This is the all-in-one entry point: it downloads and verifies the official installer, installs CCleaner silently, then opens the one-time Custom Clean review and offers to register daily cleaning at 03:00.
+
 Or run PowerShell directly:
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ccleaner\Install-CCleaner.ps1 -Locale 1051
 
 The installer downloads the official setup package, verifies its Authenticode signature, and runs the vendor-documented silent installation switch. UAC approval may be required.
 
-## 2. Configure and enable daily cleaning
+## 2. Automatic configuration and daily cleaning
 
-Run this from the repository root in an interactive PowerShell window:
+To run only the scheduling/configuration phase again, use this from the repository root in an interactive PowerShell window:
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ccleaner\Enable-CCleanerAutomation.ps1
 
-The setup script opens CCleaner so you can set and save its Custom Clean checkboxes. It then requires you to type ENABLE before registering the daily task. Default schedule: **03:00 local Windows time**. Change it with -Time, for example -Time 04:30.
+The all-in-one installer launches this phase immediately after installation. CCleaner opens so you can set and save its Custom Clean checkboxes. It then requires you to type ENABLE before registering the daily task. Default schedule: **03:00 local Windows time**. Change it with -Time, for example -Time 04:30.
 
 ### Conservative Custom Clean profile
 
