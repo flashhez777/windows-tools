@@ -1,0 +1,41 @@
+"AppState"
+{
+    "appid"        "292030"
+    "Universe"     "1"
+    "LauncherPath" "D:\\Steam\\steam.exe"
+    "name"         "The Witcher 3: Wild Hunt"
+    "StateFlags"   "4"
+    "installdir"   "The Witcher 3"
+    "LastUpdated"  "0"
+    "LastPlayed"   "0"
+    "SizeOnDisk"   "0"
+    "StagingSize"  "0"
+    "buildid"      "26940956"
+    "DownloadType" "1"
+    "UpdateResult" "0"
+    "BytesToDownload" "149750208"
+    "BytesDownloaded" "14491408"
+    "BytesToStage" "159585466"
+    "BytesStaged" "14797790"
+    "TargetBuildID" "26940956"
+    "AutoUpdateBehavior" "0"
+    "AllowOtherDownloadsWhileRunning" "0"
+    "ScheduledAutoUpdate" "0"
+    "FullValidateAfterNextUpdate" "1"
+    "InstalledDepots"
+    {
+    }
+    "SharedDepots"
+    {
+        "228984" "228980"
+        "228985" "228980"
+        "228988" "228980"
+        "228990" "228980"
+    }
+    "UserConfig"
+    {
+    }
+    "MountedConfig"
+    {
+    }
+}
