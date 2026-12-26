@@ -112,18 +112,21 @@ if not exist "%BACKUP_ROOT%\" (
 )
 set "BACKUP_TRY=0"
 :make_backup_folder
-if exist "%BACKUP%\" (
-    set /a BACKUP_TRY+=1
-    set "BACKUP=%BACKUP_ROOT%\%STAMP%-%RANDOM%-%RANDOM%-%BACKUP_TRY%"
-    goto make_backup_folder
-)
+if exist "%BACKUP%\" goto backup_folder_collision
 mkdir "%BACKUP%" >nul 2>&1
 if not exist "%BACKUP%\" (
     echo [ERROR] Could not create unique backup directory: "%BACKUP%"
     pause
     exit /b 6
 )
+goto backup_folder_ready
 
+:backup_folder_collision
+set /a BACKUP_TRY+=1
+set "BACKUP=%BACKUP_ROOT%\%STAMP%-%RANDOM%-%RANDOM%-%BACKUP_TRY%"
+goto make_backup_folder
+
+:backup_folder_ready
 > "%BACKUP%\original-guid.txt" echo %OLDGUID%
 if errorlevel 1 (
     echo [ERROR] Could not write backup metadata. No changes were made.
